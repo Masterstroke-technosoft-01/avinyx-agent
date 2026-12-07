@@ -1,26 +1,38 @@
 # CivicSense AI Frontend (Next.js)
 
-Production-ready frontend for the Autonomous Multi-Agent Civic Grievance & Case Management System.
+Frontend for the Autonomous Multi-Agent Civic Grievance & Case Management System.
 
-## Features
-- **Grievance Ingestion Portal:** File municipal complaints with description, GPS coordinates, priority slider, and photo/video evidence.
-- **Deep AI Triage Inspector:** View real-time findings from the Text Agent, Vision Agent, Geo Agent, and Master Orchestrator.
-- **Department Queue Dashboard:** Filter tickets by Department (Sanitation, Transportation, Water, etc.) and Status with real-time statistics.
-- **Integrated Backend Proxy:** Next.js proxies `/api/backend/*` requests directly to FastAPI (`http://127.0.0.1:8000/api/v1/*`).
+## Current Mode: Single Page (3 tabs)
+Opening <http://localhost:4000> shows one public page (no login):
+
+| Tab | Component | Purpose |
+| :--- | :--- | :--- |
+| **AI Photo Scan** | `components/MediaOnlyUpload.tsx` | Upload 1 photo/video to file a ticket automatically, or 2–10 images for a batch hazard scan. |
+| **File a Complaint** | `components/ComplaintForm.tsx` | Title + description, location by **live GPS** or typed address/landmark + ward, optional photo. Shows ticket ID, issue, severity and department. |
+| **Complaints & Departments** | `components/ComplaintsBoard.tsx` | Latest 50 complaints and the department each was routed to; filter by department/status, search, auto-refresh every 20 s. |
+
+All other routes (`/login`, `/citizen`, `/department/...`, `/superadmin`, `/vms`, `/ai-vision`) redirect to `/` via **`proxy.ts`** (Next.js 16 "Proxy", formerly Middleware).
+
+**To restore the full multi-page app:** delete `proxy.ts` and uncomment the original page at the bottom of `app/page.tsx`.
+
+## Backend Proxy
+`next.config.ts` rewrites:
+* `/api/backend/*` → `http://127.0.0.1:8000/api/v1/*`
+* `/uploads/*` → `http://127.0.0.1:8000/uploads/*` (complaint photos)
 
 ## Getting Started
 
-### 1. Ensure Backend is Running
-From the root project directory:
-```bash
-uvicorn app.main:app --reload --port 8000
+### 1. Start the backend (project root)
+```powershell
+.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-### 2. Start Frontend
-From the `frontend` folder:
-```bash
+### 2. Start the frontend
+```powershell
 cd frontend
-npm run dev
+npm run dev        # http://localhost:4000
 ```
 
-Open [http://localhost:4000](http://localhost:4000) in your browser.
+Other commands: `npm run build`, `npm run start`, `npm run lint`.
+
+> GPS ("Use my current location") only works on `localhost` or HTTPS — a browser security rule.

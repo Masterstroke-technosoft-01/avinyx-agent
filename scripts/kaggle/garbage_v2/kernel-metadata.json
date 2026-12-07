@@ -1,0 +1,13 @@
+{
+  "id": "vipul0001/civic-garbage-v2-train",
+  "title": "civic-garbage-v2-train",
+  "code_file": "train_garbage_v2.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": ["vipul0001/civic-garbage-v2"],
+  "competition_sources": [],
+  "kernel_sources": []
+}

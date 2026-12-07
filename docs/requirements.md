@@ -19,7 +19,13 @@ A production-ready, autonomous, multi-agent civic case management platform. It i
     *   Spatiotemporal clustering for duplicate detection.
     *   Reverse geocoding (ward assignment).
 5.  **Vision Processing (Vision Agent Pool)**:
-    *   Classify damage and public hazards using computer vision.
+    *   Detect fire, garbage, potholes, open manholes, flooding, pipe bursts and traffic congestion from photos/videos.
+    *   Report **multiple hazards** in one photo and alert every department involved.
+    *   Score severity **dynamically** (hazard size, people/vehicles exposed, complaint text) — no fixed severity per hazard type.
+    *   Accept any common image format (JPG, PNG, WebP, AVIF, HEIC) and video.
+5a. **Citizen Web Intake**:
+    *   File a complaint by photo only, or by text with a typed address or live GPS location.
+    *   See recent complaints and the department each was assigned to.
 6.  **Field Operations Coordination (Workflow Engine)**:
     *   Dispatch tickets to field crews.
 7.  **Case Closure Validation**:

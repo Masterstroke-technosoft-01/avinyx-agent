@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -14,56 +14,52 @@ import {
   AlertTriangle
 } from "lucide-react";
 import { useApp } from "../../../context/AppContext";
+import { DEPT_ADMIN_EMAIL, DEPT_TO_SLUG, SLUG_TO_DEPT } from "../../../data/departments";
 import { Department } from "../../../types";
-
-const DEPT_SLUGS: Record<Department, string> = {
-  Transportation: "transportation",
-  Sanitation: "sanitation",
-  "Water Supply": "water-supply",
-  "Public Works": "public-works",
-  "Electrical & Power": "electrical",
-  "Public Health": "public-health",
-  "Fire Department": "fire",
-};
 
 export default function DepartmentLoginPage() {
   const router = useRouter();
-  const { login, departments, switchDemoRole } = useApp();
+  const { authenticateUser, departments } = useApp();
 
-  const [selectedDept, setSelectedDept] = useState<Department>("Transportation");
-  const [email, setEmail] = useState("dept.transport@civic.gov");
+  const [selectedDept, setSelectedDept] = useState<Department>("Roads & Infrastructure");
+  const [email, setEmail] = useState(DEPT_ADMIN_EMAIL["Roads & Infrastructure"]);
   const [password, setPassword] = useState("admin123");
   const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const deptParam = new URLSearchParams(window.location.search).get("dept");
+    if (deptParam && SLUG_TO_DEPT[deptParam]) {
+      const target = SLUG_TO_DEPT[deptParam];
+      setSelectedDept(target);
+      setEmail(DEPT_ADMIN_EMAIL[target] || "dept.roads@civic.gov");
+    }
+  }, []);
+
   const handleDeptChange = (dept: Department) => {
     setSelectedDept(dept);
-    if (dept === "Transportation") setEmail("dept.transport@civic.gov");
-    else if (dept === "Sanitation") setEmail("dept.sanitation@civic.gov");
-    else if (dept === "Water Supply") setEmail("dept.water@civic.gov");
-    else if (dept === "Public Works") setEmail("dept.pwd@civic.gov");
-    else if (dept === "Electrical & Power") setEmail("dept.electrical@civic.gov");
-    else if (dept === "Public Health") setEmail("dept.health@civic.gov");
-    else if (dept === "Fire Department") setEmail("dept.fire@civic.gov");
+    setEmail(DEPT_ADMIN_EMAIL[dept] || "dept.roads@civic.gov");
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
+    setIsSubmitting(true);
 
-    const ok = login(email, password, "dept_admin");
-    if (ok) {
-      setSuccessMsg(`Welcome, ${selectedDept} Admin. Redirecting to department queue...`);
-      const slug = DEPT_SLUGS[selectedDept] || "transportation";
-      setTimeout(() => router.push(`/department/${slug}`), 800);
+    const res = await authenticateUser(email, password, "dept_admin");
+    setIsSubmitting(false);
+
+    if (res.ok && res.user) {
+      const assignedDept = res.user.department || selectedDept;
+      setSuccessMsg(`Authenticated for ${assignedDept}. Redirecting to your department queue...`);
+      const slug = DEPT_TO_SLUG[assignedDept] || "roads-infrastructure";
+      setTimeout(() => router.push(`/department/${slug}`), 500);
     } else {
-      // Fallback switch demo role
-      switchDemoRole("dept_admin", selectedDept);
-      setSuccessMsg(`Authenticated as ${selectedDept} Admin. Redirecting...`);
-      const slug = DEPT_SLUGS[selectedDept] || "transportation";
-      setTimeout(() => router.push(`/department/${slug}`), 800);
+      setErrorMsg(res.error || "Invalid department credentials. Please verify your email and password.");
     }
   };
 
@@ -160,9 +156,10 @@ export default function DepartmentLoginPage() {
 
           <button
             type="submit"
-            className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20"
+            disabled={isSubmitting}
+            className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20"
           >
-            <span>Login to {selectedDept} Portal</span>
+            <span>{isSubmitting ? "Verifying Credentials..." : `Login to ${selectedDept} Portal`}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
@@ -171,15 +168,7 @@ export default function DepartmentLoginPage() {
           <Link href="/login" className="hover:text-slate-800">
             ← Role Selector
           </Link>
-          <button
-            onClick={() => {
-              switchDemoRole("dept_admin", selectedDept);
-              router.push(`/department/${DEPT_SLUGS[selectedDept] || "transportation"}`);
-            }}
-            className="text-emerald-600 font-bold hover:underline"
-          >
-            Direct Demo Jump →
-          </button>
+          <span className="text-[11px] text-slate-400">Scoped Department Access</span>
         </div>
       </div>
     </div>

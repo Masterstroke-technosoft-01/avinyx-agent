@@ -1,6 +1,7 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { usePathname } from "next/navigation";
 import {
   CivicCase,
   User,
@@ -38,6 +39,31 @@ interface CreateCaseInput {
   file?: File | null;
 }
 
+export interface RegisterWorkerInput {
+  fullName: string;
+  email: string;
+  password: string;
+  phone?: string;
+  department: Department;
+  employeeCode: string;
+  designation: string;
+}
+
+function mapBackendWorkerToEmployee(w: any): Employee {
+  const statusNorm = w.status === "busy" ? "busy" : w.status === "on_leave" ? "on_leave" : "active";
+  return {
+    id: String(w.id),
+    employeeCode: w.employee_code || undefined,
+    name: w.full_name || "Department Officer",
+    email: w.email || `${(w.employee_code || "worker").toLowerCase()}@civic.gov`,
+    phone: w.phone_number || "+91 98000 00000",
+    department: (w.department_name as Department) || "Roads & Infrastructure",
+    designation: w.designation || "Field Officer",
+    assignedCasesCount: w.active_cases_count ?? 0,
+    status: statusNorm,
+  };
+}
+
 export function mapBackendCaseToCivicCase(b: any): CivicCase {
   const images = (b.attachments || []).map((att: any) => {
     const u = att.file_url || "";
@@ -62,13 +88,13 @@ export function mapBackendCaseToCivicCase(b: any): CivicCase {
     id: String(b.id),
     title: b.title || "Civic Grievance",
     description: b.description || "Grievance details",
-    department: (b.assigned_department as Department) || "Public Works",
+    department: (b.assigned_department as Department) || "Roads & Infrastructure",
     citizenId: String(b.citizen_id || "citizen"),
     citizenName: "Citizen User",
     citizenEmail: "citizen@city.gov",
     location: {
-      address: b.ward ? `${b.ward}, City Zone` : "Municipal Area",
-      ward: b.ward || "Ward 12 - Indiranagar",
+      address: b.ward ? `${b.ward}, Pune` : "Pune Municipal Area",
+      ward: b.ward || "Ward 12 - Kothrud / Karve Road",
       lat: b.latitude ?? 18.5204,
       lng: b.longitude ?? 73.8567,
     },
@@ -98,6 +124,7 @@ export function mapBackendCaseToCivicCase(b: any): CivicCase {
 
 interface AppContextType {
   currentUser: User | null;
+  isAuthReady: boolean;
   users: User[];
   cases: CivicCase[];
   employees: Employee[];
@@ -116,7 +143,18 @@ interface AppContextType {
 
   // Auth Operations
   login: (email: string, password?: string, role?: UserRole) => boolean;
+  authenticateUser: (
+    email: string,
+    password: string,
+    role?: UserRole
+  ) => Promise<{ ok: boolean; user?: User; error?: string }>;
   registerCitizen: (name: string, email: string, password?: string, phone?: string) => boolean;
+  registerCitizenAccount: (
+    name: string,
+    email: string,
+    password: string,
+    phone?: string
+  ) => Promise<{ ok: boolean; user?: User; error?: string }>;
   logout: () => void;
   switchDemoRole: (role: UserRole, department?: Department) => void;
   forgotPassword: (email: string) => boolean;
@@ -138,9 +176,10 @@ interface AppContextType {
   submitFeedback: (caseId: string, rating: number, comment: string) => void;
   addRemark: (caseId: string, text: string, attachmentUrl?: string) => void;
 
-  // User Management (Super Admin)
+  // User & Worker Management
   createUser: (user: Omit<User, "id" | "createdAt">) => void;
   deleteUser: (userId: string) => void;
+  registerWorker: (input: RegisterWorkerInput) => Promise<{ ok: boolean; message: string }>;
 
   // Audit Logs & Bulk Operations
   auditLogs: AuditLogEntry[];
@@ -162,7 +201,10 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Load initial states with localStorage persistence if in browser
-  const [currentUser, setCurrentUser] = useState<User | null>(INITIAL_USERS[0]); // Default to Super Admin for immediate demo evaluation
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  const currentUserRef = useRef<User | null>(null);
+  currentUserRef.current = currentUser;
   const [users, setUsers] = useState<User[]>(INITIAL_USERS);
   const [cases, setCases] = useState<CivicCase[]>(INITIAL_CASES);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(INITIAL_AUDIT_LOGS);
@@ -178,6 +220,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isNewCaseModalOpen, setIsNewCaseModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<"login" | "register" | "forgot" | "reset">("login");
 
+  const pathname = usePathname();
+
+  const syncBackendCases = useCallback(async () => {
+    try {
+      const user = currentUserRef.current;
+      const token = typeof window !== "undefined" ? localStorage.getItem("civic_access_token") : null;
+      const useScopedEndpoint = Boolean(
+        token && (user?.role === "super_admin" || user?.role === "dept_admin")
+      );
+      const endpoint = useScopedEndpoint ? "/api/backend/cases/" : "/api/backend/cases/feed/public";
+      const res = await fetch(
+        endpoint,
+        useScopedEndpoint && token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
+      );
+
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          let liveCases = data.map(mapBackendCaseToCivicCase);
+          if (user?.role === "dept_admin" && user.department) {
+            liveCases = liveCases.filter((c) => c.department === user.department);
+          }
+          setCases((prev) => {
+            const prevById = new Map(prev.map((c) => [c.id, c]));
+            const mergedLive = liveCases.map((live) => {
+              const old = prevById.get(live.id);
+              if (!old) return live;
+              return {
+                ...live,
+                assignedEmployee: old.assignedEmployee ?? live.assignedEmployee,
+                assignedEmployeeName: old.assignedEmployeeName ?? live.assignedEmployeeName,
+                feedback: old.feedback ?? live.feedback,
+                remarks: old.remarks.length > live.remarks.length ? old.remarks : live.remarks,
+              };
+            });
+            const liveIds = new Set(mergedLive.map((c) => c.id));
+            const nonDuplicatePrev = prev.filter((c) => !liveIds.has(c.id));
+            return [...mergedLive, ...nonDuplicatePrev];
+          });
+        }
+      }
+    } catch {
+      // FastAPI backend on port 8000 is offline; local storage & mock state is seamlessly active
+    }
+  }, []);
+
   // Load from localStorage and sync live persistent cases from backend API
   useEffect(() => {
     try {
@@ -192,38 +280,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (savedNotifs) setNotifications(JSON.parse(savedNotifs));
     } catch (e) {
       console.warn("Could not load from localStorage:", e);
+    } finally {
+      setIsAuthReady(true);
     }
 
-    // Connect and sync live persistent cases from backend API
-    async function syncBackendCases() {
+    async function syncBackendWorkers() {
       try {
-        const res = await fetch("/api/backend/cases/feed/public");
+        const res = await fetch("/api/backend/auth/workers");
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data) && data.length > 0) {
-            const liveCases = data.map(mapBackendCaseToCivicCase);
-            setCases((prev) => {
-              const liveIds = new Set(liveCases.map((c) => c.id));
-              const nonDuplicatePrev = prev.filter((c) => !liveIds.has(c.id));
-              return [...liveCases, ...nonDuplicatePrev];
+            const liveWorkers = data.map(mapBackendWorkerToEmployee);
+            setEmployees((prev) => {
+              const liveEmails = new Set(liveWorkers.map((w) => w.email.toLowerCase()));
+              const liveIds = new Set(liveWorkers.map((w) => w.id));
+              const nonDupPrev = prev.filter(
+                (e) => !liveIds.has(e.id) && !liveEmails.has(e.email.toLowerCase())
+              );
+              return [...liveWorkers, ...nonDupPrev];
             });
           }
         }
       } catch {
-        // FastAPI backend on port 8000 is offline; local storage & mock state is seamlessly active
+        // Backend offline; keep local employee roster
       }
     }
     syncBackendCases();
+    syncBackendWorkers();
     const intervalId = setInterval(syncBackendCases, 15000);
     window.addEventListener("focus", syncBackendCases);
     return () => {
       clearInterval(intervalId);
       window.removeEventListener("focus", syncBackendCases);
     };
-  }, []);
+  }, [syncBackendCases]);
 
-  // Sync back to localStorage
+  // Refresh live backend cases immediately when navigating or switching authenticated user
   useEffect(() => {
+    if (isAuthReady) {
+      syncBackendCases();
+    }
+  }, [pathname, activeView, currentUser?.id, currentUser?.role, currentUser?.department, isAuthReady, syncBackendCases]);
+
+  // Sync back to localStorage only after initial hydration
+  useEffect(() => {
+    if (!isAuthReady) return;
     try {
       if (currentUser) localStorage.setItem("civic_current_user", JSON.stringify(currentUser));
       else localStorage.removeItem("civic_current_user");
@@ -233,24 +334,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (e) {
       console.warn("Could not save to localStorage:", e);
     }
-  }, [currentUser, cases, users, notifications]);
+  }, [isAuthReady, currentUser, cases, users, notifications]);
 
   // Auth Functions
   const login = (email: string, password?: string, role?: UserRole): boolean => {
-    const found = users.find((u) => u.email.toLowerCase() === email.toLowerCase());
+    const found = users.find((u) => u.email.toLowerCase() === email.toLowerCase().trim());
     if (found) {
-      if (role && found.role !== role) {
-        // If demo role specified, adjust or allow
-      }
-      setCurrentUser(found);
+      const resolvedUser: User = role && found.role !== role ? { ...found, role } : found;
+      setCurrentUser(resolvedUser);
       setIsAuthModalOpen(false);
       return true;
     }
-    // If not found in mock users, auto-register as citizen
     const newUser: User = {
       id: `usr-citizen-${Date.now().toString().slice(-4)}`,
       name: email.split("@")[0],
-      email: email,
+      email: email.trim(),
       role: role || "citizen",
       phone: "+91 90000 00000",
       createdAt: new Date().toISOString().split("T")[0],
@@ -261,14 +359,120 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
+  const authenticateUser = async (
+    email: string,
+    password: string,
+    role?: UserRole
+  ): Promise<{ ok: boolean; user?: User; error?: string }> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      return { ok: false, error: "Please enter both email and password." };
+    }
+
+    try {
+      const formBody = new URLSearchParams({
+        username: cleanEmail,
+        password,
+      });
+      const res = await fetch("/api/backend/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: formBody.toString(),
+      });
+
+      if (res.ok) {
+        const tokenData = await res.json();
+        const token = tokenData?.access_token;
+        if (token) {
+          localStorage.setItem("civic_access_token", token);
+        }
+
+        let backendUser: any = null;
+        if (token) {
+          const meRes = await fetch("/api/backend/auth/me", {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (meRes.ok) {
+            backendUser = await meRes.json();
+          }
+        }
+
+        const mappedRole: UserRole =
+          backendUser?.user_type === "super_admin"
+            ? "super_admin"
+            : backendUser?.user_type === "department_worker"
+            ? "dept_admin"
+            : "citizen";
+
+        if (role && mappedRole !== role) {
+          localStorage.removeItem("civic_access_token");
+          return {
+            ok: false,
+            error:
+              role === "super_admin"
+                ? "Super Admin credentials required."
+                : role === "dept_admin"
+                ? "Valid department credentials required. Citizens cannot log into department consoles."
+                : "Please use the Department or Super Admin portal for staff accounts.",
+          };
+        }
+
+        const authenticatedUser: User = {
+          id: String(backendUser?.id || `usr-${Date.now().toString().slice(-6)}`),
+          name:
+            users.find((u) => u.email.toLowerCase() === cleanEmail)?.name ||
+            cleanEmail.split("@")[0],
+          email: backendUser?.email || cleanEmail,
+          role: mappedRole,
+          department: (backendUser?.department_name as Department) || undefined,
+          phone: backendUser?.phone_number || "+91 90000 00000",
+          createdAt: (backendUser?.created_at || new Date().toISOString()).split("T")[0],
+        };
+
+        setUsers((prev) => {
+          const others = prev.filter((u) => u.email.toLowerCase() !== cleanEmail);
+          return [authenticatedUser, ...others];
+        });
+        setCurrentUser(authenticatedUser);
+        setIsAuthModalOpen(false);
+        return { ok: true, user: authenticatedUser };
+      }
+
+      const errData = await res.json().catch(() => null);
+      return {
+        ok: false,
+        error: errData?.detail || "Invalid email or password.",
+      };
+    } catch {
+      // Backend offline fallback: allow built-in demo accounts only with exact demo password
+      const demoMatch = users.find(
+        (u) => u.email.toLowerCase() === cleanEmail && (!role || u.role === role)
+      );
+      const validDemoPass =
+        demoMatch?.role === "citizen"
+          ? password === "password123" || password === "citizen123"
+          : password === "admin123";
+      if (demoMatch && validDemoPass) {
+        setCurrentUser(demoMatch);
+        setIsAuthModalOpen(false);
+        return { ok: true, user: demoMatch };
+      }
+      return {
+        ok: false,
+        error: "Unable to reach authentication server or invalid credentials.",
+      };
+    }
+  };
+
   const registerCitizen = (name: string, email: string, password?: string, phone?: string): boolean => {
-    const existing = users.find((u) => u.email.toLowerCase() === email.toLowerCase());
+    const cleanEmail = email.trim().toLowerCase();
+    const existing = users.find((u) => u.email.toLowerCase() === cleanEmail);
     if (existing) return false;
 
     const newUser: User = {
       id: `usr-citizen-${Date.now().toString().slice(-4)}`,
       name,
-      email,
+      email: cleanEmail,
       role: "citizen",
       phone: phone || "+91 98000 00000",
       createdAt: new Date().toISOString().split("T")[0],
@@ -279,9 +483,93 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
+  const registerCitizenAccount = async (
+    name: string,
+    email: string,
+    password: string,
+    phone?: string
+  ): Promise<{ ok: boolean; user?: User; error?: string }> => {
+    const cleanEmail = email.trim().toLowerCase();
+    try {
+      const res = await fetch("/api/backend/auth/register/citizen", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: cleanEmail,
+          password,
+          full_name: name.trim(),
+          phone_number: phone?.trim() || null,
+        }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        return {
+          ok: false,
+          error: errData?.detail || "Registration failed. This email may already be registered.",
+        };
+      }
+
+      const createdProfile = await res.json();
+
+      // Obtain bearer token & open backend session
+      let token: string | undefined;
+      try {
+        const loginRes = await fetch("/api/backend/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ username: cleanEmail, password }).toString(),
+        });
+        if (loginRes.ok) {
+          const tok = await loginRes.json();
+          token = tok?.access_token;
+          if (token) localStorage.setItem("civic_access_token", token);
+        }
+      } catch {
+        // Proceed with registered citizen profile even if session token call fails
+      }
+
+      const newUser: User = {
+        id: String(createdProfile?.user_id || createdProfile?.id || `usr-citizen-${Date.now().toString().slice(-4)}`),
+        name: createdProfile?.full_name || name.trim(),
+        email: cleanEmail,
+        role: "citizen",
+        phone: createdProfile?.phone_number || phone?.trim() || "+91 98000 00000",
+        createdAt: (createdProfile?.created_at || new Date().toISOString()).split("T")[0],
+      };
+
+      setUsers((prev) => [newUser, ...prev.filter((u) => u.email.toLowerCase() !== cleanEmail)]);
+      setCurrentUser(newUser);
+      setIsAuthModalOpen(false);
+      return { ok: true, user: newUser };
+    } catch {
+      const existing = users.find((u) => u.email.toLowerCase() === cleanEmail);
+      if (existing) {
+        return { ok: false, error: "An account with this email already exists." };
+      }
+      const fallbackUser: User = {
+        id: `usr-citizen-${Date.now().toString().slice(-4)}`,
+        name: name.trim(),
+        email: cleanEmail,
+        role: "citizen",
+        phone: phone?.trim() || "+91 98000 00000",
+        createdAt: new Date().toISOString().split("T")[0],
+      };
+      setUsers((prev) => [fallbackUser, ...prev]);
+      setCurrentUser(fallbackUser);
+      setIsAuthModalOpen(false);
+      return { ok: true, user: fallbackUser };
+    }
+  };
+
   const logout = () => {
+    try {
+      localStorage.removeItem("civic_access_token");
+    } catch {
+      // ignore storage errors
+    }
     setCurrentUser(null);
-    setIsAuthModalOpen(true);
+    setIsAuthModalOpen(false);
     setAuthModalMode("login");
   };
 
@@ -290,13 +578,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const admin = users.find((u) => u.role === "super_admin") || INITIAL_USERS[0];
       setCurrentUser(admin);
     } else if (role === "dept_admin") {
-      const targetDept = department || "Transportation";
+      const targetDept = department || "Roads & Infrastructure";
       const deptAdmin =
         users.find((u) => u.role === "dept_admin" && u.department === targetDept) ||
         INITIAL_USERS[1];
       setCurrentUser(deptAdmin);
     } else {
-      const citizen = users.find((u) => u.role === "citizen") || INITIAL_USERS[5];
+      const citizen =
+        users.find((u) => u.role === "citizen") ||
+        INITIAL_USERS.find((u) => u.role === "citizen") ||
+        INITIAL_USERS[INITIAL_USERS.length - 1];
       setCurrentUser(citizen);
     }
     setActiveView("dashboard");
@@ -336,8 +627,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       location: {
         address: input.address,
         ward: input.ward,
-        lat: input.lat || 12.9716,
-        lng: input.lng || 77.5946,
+        lat: input.lat || 18.5204,
+        lng: input.lng || 73.8567,
       },
       status: "Pending",
       priority: priority,
@@ -471,7 +762,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Dispatch to live backend Active Learning override endpoint
     (async () => {
       try {
-        await fetch(`/api/backend/cases/${caseId}/supervisor-override`, {
+        const res = await fetch(`/api/backend/cases/${caseId}/supervisor-override`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -479,6 +770,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             supervisor_notes: remarkText || `Status transitioned to ${status}`,
           }),
         });
+        if (res.ok) {
+          await syncBackendCases();
+        }
       } catch (e) {
         // Ignored if offline
       }
@@ -527,6 +821,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return c;
       })
     );
+
+    // Sync assignment to backend and trigger worker email notification
+    (async () => {
+      try {
+        const res = await fetch(`/api/backend/cases/${caseId}/assign`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            department,
+            worker_id: employeeId || null,
+            worker_email: emp?.email || null,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const emails: string[] = Array.isArray(data?.notified_emails) ? data.notified_emails : [];
+          addToast(
+            "Case Assigned",
+            emails.length > 0
+              ? `Assigned to ${emp?.name || department}. Notification sent to ${emails.join(", ")}.`
+              : `Assigned to ${emp?.name || department}.`,
+            "success"
+          );
+          await syncBackendCases();
+        }
+      } catch {
+        // Backend offline or demo-only case ID; local assignment remains active
+      }
+    })();
   };
 
   const deleteCase = (caseId: string) => {
@@ -616,6 +939,71 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteUser = (userId: string) => {
     setUsers((prev) => prev.filter((u) => u.id !== userId));
+  };
+
+  const registerWorker = async (
+    input: RegisterWorkerInput
+  ): Promise<{ ok: boolean; message: string }> => {
+    const normalizedEmail = input.email.trim().toLowerCase();
+    try {
+      const res = await fetch("/api/backend/auth/register/worker", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: normalizedEmail,
+          password: input.password,
+          full_name: input.fullName,
+          department_name: input.department,
+          employee_code: input.employeeCode,
+          designation: input.designation,
+          phone_number: input.phone || null,
+        }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        const detail = errData?.detail || `Failed to register worker (HTTP ${res.status}).`;
+        return { ok: false, message: String(detail) };
+      }
+
+      const created = await res.json();
+      const newEmp = mapBackendWorkerToEmployee({
+        ...created,
+        email: created.email || normalizedEmail,
+        department_name: created.department_name || input.department,
+      });
+
+      setEmployees((prev) => [
+        newEmp,
+        ...prev.filter((e) => e.id !== newEmp.id && e.email.toLowerCase() !== newEmp.email.toLowerCase()),
+      ]);
+      addToast("Worker Registered", `${newEmp.name} added to ${input.department}.`, "success");
+      return { ok: true, message: `${newEmp.name} (${input.employeeCode}) registered in ${input.department}.` };
+    } catch {
+      // Offline / local demo fallback
+      const dup = employees.some(
+        (e) =>
+          e.email.toLowerCase() === normalizedEmail ||
+          (e.employeeCode && e.employeeCode.toUpperCase() === input.employeeCode.toUpperCase())
+      );
+      if (dup) {
+        return { ok: false, message: "A worker with this email or employee code already exists locally." };
+      }
+      const fallbackEmp: Employee = {
+        id: `emp-${Date.now()}`,
+        employeeCode: input.employeeCode,
+        name: input.fullName,
+        email: normalizedEmail,
+        phone: input.phone || "+91 98000 00000",
+        department: input.department,
+        designation: input.designation,
+        assignedCasesCount: 0,
+        status: "active",
+      };
+      setEmployees((prev) => [fallbackEmp, ...prev]);
+      addToast("Worker Registered (Local)", `${fallbackEmp.name} added to ${input.department}.`, "success");
+      return { ok: true, message: `${fallbackEmp.name} registered locally in ${input.department}.` };
+    }
   };
 
   // Toast System
@@ -716,14 +1104,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
   };
 
+  const visibleCases = useMemo(() => {
+    if (!currentUser) return [];
+    if (currentUser.role === "super_admin") return cases;
+    if (currentUser.role === "dept_admin" && currentUser.department) {
+      return cases.filter((c) => c.department === currentUser.department);
+    }
+    return cases;
+  }, [cases, currentUser]);
+
   const unreadNotificationsCount = notifications.filter((n) => !n.isRead).length;
 
   return (
     <AppContext.Provider
       value={{
         currentUser,
+        isAuthReady,
         users,
-        cases,
+        cases: visibleCases,
         employees,
         notifications,
         auditLogs,
@@ -746,7 +1144,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         authModalMode,
         setAuthModalMode,
         login,
+        authenticateUser,
         registerCitizen,
+        registerCitizenAccount,
         logout,
         switchDemoRole,
         forgotPassword,
@@ -762,6 +1162,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addRemark,
         createUser,
         deleteUser,
+        registerWorker,
         markNotificationRead,
         markAllNotificationsRead,
         unreadNotificationsCount,

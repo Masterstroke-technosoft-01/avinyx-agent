@@ -55,7 +55,16 @@ export default function MunicipalAnalytics({
     const counts: Record<string, { total: number; resolved: number; overdue: number }> = {};
     const depts = selectedDepartment
       ? [selectedDepartment]
-      : ["Transportation", "Sanitation", "Water Supply", "Electrical & Power", "Public Works", "Public Health"];
+      : [
+          "Fire Department",
+          "Sewerage & Drainage",
+          "Water Supply",
+          "Water Drainage",
+          "Roads & Infrastructure",
+          "Electrical & Traffic Signals",
+          "Solid Waste & Sanitation",
+          "Traffic Control",
+        ];
 
     depts.forEach((d) => {
       counts[d] = { total: 0, resolved: 0, overdue: 0 };
@@ -69,7 +78,12 @@ export default function MunicipalAnalytics({
     });
 
     return Object.entries(counts).map(([name, data]) => ({
-      name: name.replace("Electrical & Power", "Power").replace("Public Works", "P.Works"),
+      name: name
+        .replace("Electrical & Traffic Signals", "Signals & Elec")
+        .replace("Solid Waste & Sanitation", "Sanitation")
+        .replace("Roads & Infrastructure", "Roads")
+        .replace("Sewerage & Drainage", "Sewerage")
+        .replace("Fire Department", "Fire"),
       fullName: name,
       Total: data.total,
       Resolved: data.resolved,

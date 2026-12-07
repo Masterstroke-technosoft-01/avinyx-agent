@@ -1,0 +1,9 @@
+{
+  "title": "Broken Traffic Light at Main Crossing",
+  "description": "The traffic signal lights at the intersection of MG Road and 4th Cross are completely non-functional (stuck on blank / blinking red). This is causing massive traffic congestion and near-miss collisions during peak hours. Urgent repair required.",
+  "latitude": 19.0825,
+  "longitude": 72.8856,
+  "ward": "Ward-04 (Traffic Zone East)",
+  "priority": 4,
+  "notify_me_via": "sms"
+}

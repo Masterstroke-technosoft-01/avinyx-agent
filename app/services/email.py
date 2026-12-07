@@ -17,6 +17,10 @@ def send_department_notification(to_email: str, case_id: str, case_title: str, p
         logger.warning(f"SMTP not configured. Skipping email to {to_email}")
         return
 
+    if "your_" in settings.SENDER_EMAIL or "your_" in settings.SENDER_PASSWORD:
+        logger.warning(f"SMTP configured with placeholder credentials. Skipping real email send to {to_email}")
+        return
+
     if is_update:
         subject = f"📎 UPDATE: New Evidence Added for Case: {case_title} (Priority: {priority})"
         title_html = f"<h2>New Evidence Uploaded for Case in {department}</h2>"
@@ -62,7 +66,7 @@ def send_department_notification(to_email: str, case_id: str, case_title: str, p
             logger.error(f"Failed to attach file {attachment_path}: {e}")
 
     try:
-        server = smtplib.SMTP(settings.SMTP_SERVER, settings.SMTP_PORT)
+        server = smtplib.SMTP(settings.SMTP_SERVER, settings.SMTP_PORT, timeout=8)
         server.starttls()
         server.login(settings.SENDER_EMAIL, settings.SENDER_PASSWORD)
         server.send_message(msg)
@@ -81,6 +85,10 @@ def send_citizen_email_notification(to_email: str, case_id: str, case_title: str
     """
     if not settings.SMTP_SERVER or not settings.SENDER_EMAIL or not settings.SENDER_PASSWORD:
         logger.warning(f"SMTP not configured. Skipping citizen email to {to_email}")
+        return
+
+    if "your_" in settings.SENDER_EMAIL or "your_" in settings.SENDER_PASSWORD:
+        logger.warning(f"SMTP configured with placeholder credentials. Skipping citizen email to {to_email}")
         return
 
     subject = f"✅ Update: Your Complaint '{case_title}' is being handled"
@@ -104,7 +112,7 @@ def send_citizen_email_notification(to_email: str, case_id: str, case_title: str
     msg.attach(MIMEText(body, 'html'))
 
     try:
-        server = smtplib.SMTP(settings.SMTP_SERVER, settings.SMTP_PORT)
+        server = smtplib.SMTP(settings.SMTP_SERVER, settings.SMTP_PORT, timeout=8)
         server.starttls()
         server.login(settings.SENDER_EMAIL, settings.SENDER_PASSWORD)
         server.send_message(msg)

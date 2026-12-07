@@ -5,7 +5,7 @@ import time
 
 logging.basicConfig(level=logging.ERROR, format="%(asctime)s - CRITICAL_AGENT - %(message)s")
 
-RABBITMQ_URL = "amqp://civic_queue:queue_pass@localhost:5672/"
+RABBITMQ_URL = "amqp://civic_queue:queue_pass@localhost:5672/?heartbeat=0"
 
 def process_emergency(ch, method, properties, body):
     payload = json.loads(body)
@@ -31,22 +31,26 @@ def start_worker():
     logger.setLevel(logging.INFO)
     logging.info("Starting Critical Emergency Agent...")
     
-    try:
-        parameters = pika.URLParameters(RABBITMQ_URL)
-        connection = pika.BlockingConnection(parameters)
-        channel = connection.channel()
-        
-        channel.queue_declare(queue="emergency_queue", durable=True)
-        channel.basic_qos(prefetch_count=1)
-        channel.basic_consume(queue="emergency_queue", on_message_callback=process_emergency)
-        
-        logging.info("Waiting for extreme threats in 'emergency_queue'.")
-        
-        # Switch back to error to make alerts red
-        logger.setLevel(logging.ERROR)
-        channel.start_consuming()
-    except Exception as e:
-        logging.error(f"Agent crashed: {e}")
+    while True:
+        try:
+            parameters = pika.URLParameters(RABBITMQ_URL)
+            parameters.heartbeat = 0
+            connection = pika.BlockingConnection(parameters)
+            channel = connection.channel()
+            
+            channel.queue_declare(queue="emergency_queue", durable=True)
+            channel.basic_qos(prefetch_count=1)
+            channel.basic_consume(queue="emergency_queue", on_message_callback=process_emergency)
+            
+            logging.info("Waiting for extreme threats in 'emergency_queue'.")
+            
+            # Switch back to error to make alerts red
+            logger.setLevel(logging.ERROR)
+            channel.start_consuming()
+        except Exception as e:
+            logger.setLevel(logging.INFO)
+            logging.error(f"Critical Agent disconnected: {e}. Reconnecting in 5 seconds...")
+            time.sleep(5)
 
 if __name__ == "__main__":
     start_worker()

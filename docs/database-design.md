@@ -1,27 +1,37 @@
 # Database Design
 
 ## 1. Core Principles
-*   **Database**: Aiven PostgreSQL (Managed Cloud Database)
-*   **ORM**: SQLAlchemy
-*   **Migrations**: Alembic
-*   **Design**: Relational, 3NF where applicable, soft deletion via `deleted_at` timestamps.
+* **Database**: PostgreSQL — hosted (Supabase, via `DATABASE_URL` in `.env`) or local Docker (`docker-compose up -d`, port 5433)
+* **ORM**: SQLAlchemy
+* **Migrations**: Alembic (`.venv\Scripts\alembic.exe upgrade head`)
+* **Design**: Relational, 3NF where applicable.
 
-## 2. Core Entities
+## 2. Tables
 
-### User Management
-*   **users**: `id`, `email`, `hashed_password`, `is_active`, `created_at`, `updated_at`.
-*   **roles**: `id`, `name`, `description`.
-*   **permissions**: `id`, `name`, `description`.
-*   **user_roles** (Join Table): `user_id`, `role_id`.
-*   **role_permissions** (Join Table): `role_id`, `permission_id`.
+### Users & Access
+* **users**: central identity — email, bcrypt password hash, `user_type`, `department_name`, active flag.
+* **citizens**: citizen profile (name, ward, address, complaint count).
+* **department_workers**: worker profile linked to a department (employee code, designation, active tickets).
+* **super_admins**: city administrator profile (`admin_code`, clearance).
+* **user_sessions**: login/logout audit (`login_at`, `logout_at`, `ip_address`, `user_agent`, `status`).
+* **roles**, **permissions**, **user_roles**, **role_permissions**: RBAC.
 
-### Case Management
-*   **cases (tickets)**: `id`, `citizen_id` (fk), `title`, `description`, `status` (enum), `priority` (integer/score), `latitude`, `longitude`, `ward`, `created_at`, `updated_at`, `closed_at`.
-*   **media_attachments**: `id`, `case_id` (fk), `file_url`, `media_type` (image/video), `stage` (before/after).
+### Departments
+* **departments**: municipal departments (name, code, contact email).
+* **employees**: department staff who receive assignments.
 
-### Orchestration & Agents
-*   **agent_tasks**: `id`, `case_id` (fk), `agent_type` (enum), `status` (pending/processing/completed/failed), `result_payload` (JSONB).
+### Complaints
+* **cases**: `id`, `citizen_id`, `title`, `description`, `status`, `priority`, `latitude`, `longitude`, `ward`, `ai_severity` (dynamic 1–10), `ai_intent`, `assigned_department`, `citizen_notification_preference`, `created_at`, `updated_at`, `closed_at`.
+* **media_attachments**: `case_id`, `file_url` (under `uploads/`), `media_type` (image/video), `stage` (before/after).
+* **notifications**: alerts sent to departments and citizens.
 
-### System & Audit
-*   **audit_logs**: `id`, `user_id` (fk), `action`, `resource_type`, `resource_id`, `ip_address`, `timestamp`.
-*   **blockchain_ledgers**: `id`, `case_id` (fk), `transaction_hash`, `timestamp`.
+### AI Agents
+* **agent_tasks**: one row per agent run on a case — `agent_type` (text, vision, geo, each hazard agent), `status`, `payload`, `result_data` (JSON: hazards, `severity_factors`, boxes, duplicate check).
+
+### CCTV / VMS
+* **vms_platforms**, **vms_cameras**: connected camera platforms and cameras.
+* **vms_image_logs**, **vms_activity_logs**: snapshots analysed and platform activity.
+
+### Audit
+* **audit_logs**: user, action, resource, IP, timestamp.
+* **blockchain_ledgers**: case transaction hashes for tamper-evident history.

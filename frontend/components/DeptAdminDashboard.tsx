@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
+import Link from "next/link";
 import {
   Building2,
   Clock,
@@ -42,8 +43,10 @@ import CivicGISMap from "./CivicGISMap";
 import AdvancedCaseTable from "./AdvancedCaseTable";
 import SLABadge, { PriorityBadge, StatusBadge } from "./SLABadge";
 import MediaOnlyUpload from "./MediaOnlyUpload";
+import WorkerRegistrationPanel from "./WorkerRegistrationPanel";
+import { DEPT_TO_SLUG } from "../data/departments";
 
-export default function DeptAdminDashboard() {
+export default function DeptAdminDashboard({ department: propDepartment }: { department?: Department }) {
   const {
     currentUser,
     cases,
@@ -55,7 +58,7 @@ export default function DeptAdminDashboard() {
     setActiveView,
   } = useApp();
 
-  const userDept = currentUser?.department || "Transportation";
+  const userDept = currentUser?.department || propDepartment || "Roads & Infrastructure";
 
   // State
   const [statusFilter, setStatusFilter] = useState<string>("All");
@@ -63,6 +66,7 @@ export default function DeptAdminDashboard() {
   const [searchQuery, setSearchQuery] = useState("");
   const [assigningCaseId, setAssigningCaseId] = useState<string | null>(null);
   const [selectedStaffId, setSelectedStaffId] = useState("");
+  const [showRegisterWorker, setShowRegisterWorker] = useState(false);
 
   const currentTab =
     activeView === "map"
@@ -77,15 +81,15 @@ export default function DeptAdminDashboard() {
       ? "reports"
       : "overview";
 
-  // Department selection
-  const [selectedDept, setSelectedDept] = useState<Department>(
-    (currentUser?.department as Department) || "Water Supply"
-  );
-  const activeDept = selectedDept;
+  // Department is strictly locked to the authenticated officer's department (Super Admin may inspect a route slug)
+  const activeDept: Department =
+    currentUser?.role === "super_admin" && propDepartment
+      ? propDepartment
+      : userDept;
 
-  // Filter cases strictly to this department
+  // Filter cases strictly to this department only
   const deptCases = useMemo(() => {
-    return cases.filter((c) => c.department === activeDept || c.department.includes(activeDept));
+    return cases.filter((c) => c.department === activeDept);
   }, [cases, activeDept]);
 
   // Dept KPIs
@@ -122,24 +126,13 @@ export default function DeptAdminDashboard() {
       {/* Top Header: Department Title & Sub-tabs */}
       <div className="bg-white border border-slate-200 rounded-lg p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="relative">
-            <select
-              value={activeDept}
-              onChange={(e) => setSelectedDept(e.target.value as Department)}
-              className="bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold text-xs px-3 py-1.5 rounded border border-slate-300 focus:outline-none cursor-pointer"
-            >
-              <option value="Water Supply">Water Supply Department</option>
-              <option value="Electrical & Power">Electrical &amp; Power</option>
-              <option value="Transportation">Transportation &amp; Roads</option>
-              <option value="Sanitation">Sanitation Department</option>
-              <option value="Public Works">Public Works</option>
-              <option value="Public Health">Public Health</option>
-              <option value="Fire Department">Fire Department</option>
-            </select>
-    </div>
+          <div className="inline-flex items-center gap-2 bg-slate-100 text-slate-900 font-semibold text-xs px-3 py-1.5 rounded border border-slate-300">
+            <Building2 className="w-3.5 h-3.5 text-slate-600" />
+            <span>{activeDept}</span>
+          </div>
           <div>
             <span className="text-[11px] text-slate-500 font-medium block leading-tight">
-              Operational Desk &bull; Administrator: <strong>{currentUser?.name || "Officer"}</strong>
+              Operational Desk &bull; Officer: <strong>{currentUser?.name || "Officer"}</strong>
             </span>
           </div>
         </div>
@@ -399,6 +392,7 @@ export default function DeptAdminDashboard() {
             cases={deptCases}
             title={`${activeDept} Grievance Directory`}
             onSelectCase={setSelectedCase}
+            hideDeptFilter
           />
         </div>
       )}
@@ -432,25 +426,52 @@ export default function DeptAdminDashboard() {
           cases={deptCases}
           title={`${activeDept} Queue Directory`}
           onSelectCase={setSelectedCase}
+          hideDeptFilter
         />
       )}
 
       {/* ======================= TAB: STAFF ======================= */}
       {currentTab === "staff" && (
-        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-          <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-            <div>
-              <h3 className="font-semibold text-slate-900 text-sm">
-                {activeDept} Field Officer Roster
-              </h3>
-              <p className="text-xs text-slate-500">
-                Staff assignment logs, active workloads &amp; contact information
-              </p>
-      </div>
-            <span className="text-xs font-mono font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
-              {deptEmployees.length} Officers on Duty
-            </span>
-    </div>
+        <div className="space-y-4">
+          {showRegisterWorker && (
+            <WorkerRegistrationPanel
+              department={activeDept}
+              compact
+              onSuccess={() => setShowRegisterWorker(false)}
+            />
+          )}
+
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-semibold text-slate-900 text-sm">
+                  {activeDept} Field Officer Roster
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Staff assignment logs, active workloads &amp; contact information
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-mono font-medium text-slate-600 bg-slate-100 px-2 py-1 rounded">
+                  {deptEmployees.length} Officers on Duty
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowRegisterWorker((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>{showRegisterWorker ? "Close Form" : "Register Worker"}</span>
+                </button>
+                <Link
+                  href={`/department/${DEPT_TO_SLUG[activeDept]}/workers`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition"
+                >
+                  <span>Dedicated Portal</span>
+                  <ExternalLink className="w-3 h-3" />
+                </Link>
+              </div>
+            </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-600">
@@ -473,9 +494,16 @@ export default function DeptAdminDashboard() {
                           {e.name.charAt(0)}
                   </div>
                         <div>
-                          <span className="font-semibold text-slate-900 block leading-tight">
-                            {e.name}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-slate-900 leading-tight">
+                              {e.name}
+                            </span>
+                            {e.employeeCode && (
+                              <span className="px-1.5 py-0.2 rounded bg-slate-100 text-[10px] font-mono text-slate-600">
+                                {e.employeeCode}
+                              </span>
+                            )}
+                          </div>
                           <span className="text-[11px] text-slate-400 font-mono">{e.email}</span>
                   </div>
                       </td>
@@ -495,6 +523,7 @@ export default function DeptAdminDashboard() {
                 })}
               </tbody>
             </table>
+          </div>
           </div>
         </div>
       )}

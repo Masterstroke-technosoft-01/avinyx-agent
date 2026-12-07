@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { CivicCase, CaseStatus, CasePriority, Department, formatDisplayDate } from "../types";
+import { PUNE_PMC_WARDS, PUNE_DEFAULT_LOCATION } from "../data/wards";
 import CivicGISMap from "./CivicGISMap";
 import SLABadge from "./SLABadge";
 import MediaOnlyUpload from "./MediaOnlyUpload";
@@ -37,13 +38,13 @@ import MediaOnlyUpload from "./MediaOnlyUpload";
 const PRESET_HAZARD_PHOTOS = [
   {
     name: "Road Pothole",
-    dept: "Transportation" as Department,
+    dept: "Roads & Infrastructure" as Department,
     url: "https://images.unsplash.com/photo-1515162816999-a0c47dc192f7?auto=format&fit=crop&q=80&w=800",
     desc: "Severe pothole damaging tires and creating vehicle swerve hazard",
   },
   {
     name: "Garbage Overflow",
-    dept: "Sanitation" as Department,
+    dept: "Solid Waste & Sanitation" as Department,
     url: "https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&q=80&w=800",
     desc: "Commercial dumpster overflowing onto pedestrian sidewalk for 3 days",
   },
@@ -54,22 +55,14 @@ const PRESET_HAZARD_PHOTOS = [
     desc: "Pressurized drinking water pipe ruptured, flooding residential lane",
   },
   {
-    name: "Broken Streetlight",
-    dept: "Electrical & Power" as Department,
+    name: "Broken Signal / Wire",
+    dept: "Electrical & Traffic Signals" as Department,
     url: "https://images.unsplash.com/photo-1509114397022-ed747cca3f65?auto=format&fit=crop&q=80&w=800",
-    desc: "Streetlight fixture knocked loose with hanging live wire exposure",
+    desc: "Traffic signal or streetlight fixture knocked loose with hanging live wire",
   },
 ];
 
-const WARDS = [
-  "Ward 04 - Malleshwaram West",
-  "Ward 07 - Rajajinagar Industrial",
-  "Ward 12 - Indiranagar / MG Road",
-  "Ward 15 - Koramangala 4th Block",
-  "Ward 19 - Whitefield Tech Zone",
-  "Ward 22 - Jayanagar 7th Block",
-  "Ward 28 - HSR Layout Sector 2",
-];
+const WARDS = PUNE_PMC_WARDS;
 
 export default function CitizenDashboard() {
   const {
@@ -98,10 +91,10 @@ export default function CitizenDashboard() {
       : "dashboard";
 
   // Form State
-  const [dept, setDept] = useState<Department>("Transportation");
+  const [dept, setDept] = useState<Department>("Roads & Infrastructure");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [ward, setWard] = useState(WARDS[2]);
+  const [ward, setWard] = useState(WARDS[0]);
   const [address, setAddress] = useState("");
   const [coords, setCoords] = useState<{ lat?: number; lng?: number }>({});
   const [isDetectingGps, setIsDetectingGps] = useState(false);
@@ -177,17 +170,17 @@ export default function CitizenDashboard() {
           setGpsDetected(true);
         },
         () => {
-          // Fallback realistic coordinates
-          setCoords({ lat: 12.9716, lng: 77.5946 });
-          setAddress("100 Feet Road, 2nd Stage, Indiranagar, Bengaluru");
+          // Fallback Pune coordinates
+          setCoords({ lat: PUNE_DEFAULT_LOCATION.lat, lng: PUNE_DEFAULT_LOCATION.lng });
+          setAddress(PUNE_DEFAULT_LOCATION.address);
           setIsDetectingGps(false);
           setGpsDetected(true);
         },
         { timeout: 4000 }
       );
     } else {
-      setCoords({ lat: 12.9716, lng: 77.5946 });
-      setAddress("100 Feet Road, 2nd Stage, Indiranagar, Bengaluru");
+      setCoords({ lat: PUNE_DEFAULT_LOCATION.lat, lng: PUNE_DEFAULT_LOCATION.lng });
+      setAddress(PUNE_DEFAULT_LOCATION.address);
       setIsDetectingGps(false);
       setGpsDetected(true);
     }
@@ -652,7 +645,7 @@ export default function CitizenDashboard() {
                     type="text"
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
-                    placeholder="e.g. 100 Feet Road, near Metro Pillar #42"
+                    placeholder="e.g. FC Road, near Goodluck Chowk, Pune"
                     className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-300 focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none"
                     required
                   />

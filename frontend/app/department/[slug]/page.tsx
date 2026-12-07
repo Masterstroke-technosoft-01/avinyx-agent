@@ -1,46 +1,52 @@
 "use client";
 
 import React, { useEffect, use } from "react";
-import { useParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import DashboardLayout from "../../../components/DashboardLayout";
 import DeptAdminDashboard from "../../../components/DeptAdminDashboard";
 import { useApp } from "../../../context/AppContext";
-import { Department } from "../../../types";
-
-const SLUG_TO_DEPT: Record<string, Department> = {
-  transportation: "Transportation",
-  sanitation: "Sanitation",
-  "water-supply": "Water Supply",
-  "public-works": "Public Works",
-  electrical: "Electrical & Power",
-  "public-health": "Public Health",
-  fire: "Fire Department",
-  "fire-department": "Fire Department",
-};
+import { DEPT_TO_SLUG, SLUG_TO_DEPT } from "../../../data/departments";
 
 export default function DepartmentDynamicPage({
   params,
 }: {
   params: Promise<{ slug: string }>;
 }) {
+  const router = useRouter();
   const unwrappedParams = use(params);
   const slug = unwrappedParams.slug;
-  const targetDept = SLUG_TO_DEPT[slug] || "Transportation";
+  const targetDept = SLUG_TO_DEPT[slug] || "Roads & Infrastructure";
 
-  const { currentUser, switchDemoRole } = useApp();
+  const { currentUser, isAuthReady } = useApp();
 
   useEffect(() => {
-    if (
-      currentUser?.role !== "dept_admin" ||
-      currentUser?.department !== targetDept
-    ) {
-      switchDemoRole("dept_admin", targetDept);
+    if (!isAuthReady) return;
+    if (!currentUser) {
+      router.replace(`/login/department?dept=${slug}`);
+      return;
     }
-  }, [currentUser, targetDept, switchDemoRole]);
+    if (currentUser.role === "citizen") {
+      router.replace("/citizen");
+      return;
+    }
+    if (currentUser.role === "dept_admin" && currentUser.department && currentUser.department !== targetDept) {
+      const ownSlug = DEPT_TO_SLUG[currentUser.department] || "roads-infrastructure";
+      router.replace(`/department/${ownSlug}`);
+    }
+  }, [currentUser, isAuthReady, targetDept, router]);
+
+  const isAuthorized =
+    isAuthReady &&
+    (currentUser?.role === "super_admin" ||
+      (currentUser?.role === "dept_admin" && currentUser?.department === targetDept));
+
+  if (!isAuthorized) {
+    return null;
+  }
 
   return (
     <DashboardLayout>
-      <DeptAdminDashboard />
+      <DeptAdminDashboard department={targetDept} />
     </DashboardLayout>
   );
 }

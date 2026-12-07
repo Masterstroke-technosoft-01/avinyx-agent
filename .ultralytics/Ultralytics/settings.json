@@ -1,0 +1,19 @@
+{
+  "settings_version": "0.0.8",
+  "datasets_dir": "D:\\datasets",
+  "weights_dir": "D:\\Civic_System_agent\\weights",
+  "runs_dir": "D:\\Civic_System_agent\\runs",
+  "uuid": "d97d8c82fd0e959226226626bf94619ccf615da2ad8b6f036e1a8d03f527917d",
+  "sync": true,
+  "api_key": "",
+  "openai_api_key": "",
+  "clearml": true,
+  "comet": true,
+  "dvc": true,
+  "mlflow": true,
+  "raytune": true,
+  "tensorboard": false,
+  "wandb": false,
+  "vscode_msg": true,
+  "openvino_msg": true
+}

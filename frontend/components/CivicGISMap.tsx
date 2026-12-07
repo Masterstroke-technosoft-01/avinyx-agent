@@ -360,17 +360,21 @@ export default function CivicGISMap({
     const getPinColor = (dept: Department, priority: string) => {
       if (priority === "Emergency") return "#DC2626"; // Crimson Pulse
       switch (dept) {
-        case "Water Supply":
-          return "#0284C7"; // Ocean Sky
-        case "Transportation":
-          return "#EA580C"; // Amber Orange
-        case "Sanitation":
-          return "#16A34A"; // Emerald Green
-        case "Electrical & Power":
-          return "#9333EA"; // Electric Purple
         case "Fire Department":
           return "#EF4444"; // Fire Red
-        case "Public Works":
+        case "Sewerage & Drainage":
+          return "#0F766E"; // Deep Teal
+        case "Water Supply":
+          return "#0284C7"; // Ocean Sky
+        case "Water Drainage":
+          return "#0EA5E9"; // Flood Cyan
+        case "Roads & Infrastructure":
+          return "#EA580C"; // Amber Orange
+        case "Electrical & Traffic Signals":
+          return "#9333EA"; // Electric Purple
+        case "Solid Waste & Sanitation":
+          return "#16A34A"; // Emerald Green
+        case "Traffic Control":
           return "#4F46E5"; // Indigo
         default:
           return "#2563EB";
@@ -563,7 +567,7 @@ export default function CivicGISMap({
             >
               All Depts ({cityCases.length})
             </button>
-            {(["Water Supply", "Sanitation", "Transportation", "Electrical & Power", "Fire Department", "Public Works"] as Department[]).map(
+            {(["Fire Department", "Sewerage & Drainage", "Water Supply", "Water Drainage", "Roads & Infrastructure", "Electrical & Traffic Signals", "Solid Waste & Sanitation", "Traffic Control"] as Department[]).map(
               (dept) => {
                 const count = cityCases.filter((c) => c.department === dept).length;
                 return (

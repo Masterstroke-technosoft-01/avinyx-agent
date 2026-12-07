@@ -1,36 +1,48 @@
 # System & Test Credentials
 
-This document outlines the default passwords and credentials used for local development, testing, and initial system setup. 
+Default login credentials for development and testing (created by `init_departments_and_employees.py`).
 
-> [!WARNING]
-> These credentials are for **development and testing environments only**. They must be changed and securely managed (e.g., using environment variables or a secrets manager) before deploying to production.
-
-## 1. Application Users
-
-### Super Admin
-The default super admin account is created by running `setup_admin.py`.
-*   **Email (Username):** `admin@city.com`
-*   **Password:** `admin123`
-
-### Department Officials
-When running `create_departments.py` to seed department data, default official accounts are created for each department.
-*   **Email format:** (Varies by department, e.g., `water_dept@city.com`)
-*   **Default Password:** `password123`
-
-### Citizen / Test Users
-In the various test scripts (e.g., `test_full_complaint.py`, `test_phase6.py`), dummy citizen accounts are registered on the fly.
-*   **Standard Test Password:** `password123`
+> **Single-page mode:** the frontend currently shows only the public page at <http://localhost:4000> (no login needed). The login portals below work again after deleting `frontend/proxy.ts`. The accounts also work directly against the API (`POST /api/v1/auth/login`).
 
 ---
 
-## 2. Infrastructure & Database
+## 1. Application User Credentials
 
-### PostgreSQL (Docker)
-When running the local database via `docker-compose.yml`, the default PostgreSQL credentials are:
-*   **User:** `postgres`
-*   **Password:** `civic_password`
-*   **Database:** `civic_db`
-*   **Port:** `5432`
+### Super Admin
+* **Portal URL:** [`http://localhost:4000/login/superadmin`](http://localhost:4000/login/superadmin)
+* **Email / Username:** `superadmin@civic.gov`
+* **Password:** `admin123`
+* **Role:** `admin` (Full city-wide command & audit access)
 
-> [!TIP]
-> To modify the database credentials, update the `.env` file and the corresponding environment variables in your `docker-compose.yml`.
+---
+
+### Municipal Department Accounts
+* **Portal URL:** [`http://localhost:4000/login/department`](http://localhost:4000/login/department)
+* **Password (All Depts):** `admin123`
+
+| Department | Email / Username | Password | Head Officer |
+| :--- | :--- | :--- | :--- |
+| **Transportation** | `dept.transport@civic.gov` | `admin123` | Arun Verma |
+| **Sanitation** | `dept.sanitation@civic.gov` | `admin123` | Kavita Rao |
+| **Water Supply** | `dept.water@civic.gov` | `admin123` | Siddharth Joshi |
+| **Electrical & Power** | `dept.electrical@civic.gov` | `admin123` | N. S. Murthy |
+
+---
+
+### Citizen User
+* **Portal URL:** [`http://localhost:4000/login/citizen`](http://localhost:4000/login/citizen)
+* **Email / Username:** `rajesh.kumar@gmail.com`
+* **Password:** `citizen123`
+* **Role:** `citizen`
+
+---
+
+## 2. Database Connection
+
+The connection string is `DATABASE_URL` in the project `.env` file. **Never put database passwords in documentation** — this file is committed to git.
+
+For a local database instead: `docker-compose up -d` (PostgreSQL on port `5433`) and point `DATABASE_URL` at it.
+
+## 3. Kaggle (model training)
+
+Kaggle API token: `~/.kaggle/access_token` on the training machine — never commit it.

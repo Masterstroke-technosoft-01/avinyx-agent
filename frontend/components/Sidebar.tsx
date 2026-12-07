@@ -18,10 +18,12 @@ import {
   ScanLine,
   Camera,
   Sparkles,
-  Cctv
+  Cctv,
+  UserPlus
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
+import { DEPT_TO_SLUG } from "../data/departments";
 
 interface NavItem {
   id: string;
@@ -44,6 +46,7 @@ export default function Sidebar({
   onCloseMobile: () => void;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const { currentUser, activeView, setActiveView, cases, setIsAuditModalOpen, logout } = useApp();
 
   const role = currentUser?.role || "citizen";
@@ -98,6 +101,7 @@ export default function Sidebar({
           heading: "Management",
           items: [
             { id: "staff", label: "Field Officers", icon: Users },
+            { id: "register-workers", label: "Register Workers", icon: UserPlus },
             { id: "reports", label: "SLA Performance", icon: BarChart3, alertBadge: overdueCount },
             { id: "audit", label: "Audit Ledger", icon: ShieldCheck },
           ],
@@ -172,15 +176,25 @@ export default function Sidebar({
               </div>
               {sec.items.map((item) => {
                 const Icon = item.icon;
-                const isActive = activeView === item.id;
+                const isWorkersPage = pathname?.endsWith("/workers");
+                const isActive = isWorkersPage
+                  ? item.id === "register-workers"
+                  : activeView === item.id;
                 return (
                   <button
                     key={item.id}
                     onClick={() => {
                       if (item.id === "audit") {
                         setIsAuditModalOpen(true);
+                      } else if (item.id === "register-workers") {
+                        const slug = DEPT_TO_SLUG[userDept || "Roads & Infrastructure"] || "roads-infrastructure";
+                        router.push(`/department/${slug}/workers`);
                       } else {
                         setActiveView(item.id);
+                        if (isWorkersPage && role === "dept_admin") {
+                          const slug = DEPT_TO_SLUG[userDept || "Roads & Infrastructure"] || "roads-infrastructure";
+                          router.push(`/department/${slug}`);
+                        }
                       }
                       onCloseMobile();
                     }}

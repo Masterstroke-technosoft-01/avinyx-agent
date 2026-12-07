@@ -24,13 +24,14 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { CivicCase, Department, CasePriority } from "../types";
+import { PUNE_PMC_WARDS } from "../data/wards";
 import SLABadge, { PriorityBadge, StatusBadge } from "./SLABadge";
 
 // Curated Pune Municipal Corporation Presets for 1-click test evaluations
 const PRESET_HAZARD_SNAPSHOTS = [
   {
     name: "Severe Asphalt Pothole",
-    dept: "Transportation" as Department,
+    dept: "Roads & Infrastructure" as Department,
     url: "https://images.unsplash.com/photo-1515162816999-a0c47dc192f7?auto=format&fit=crop&q=80&w=800",
     hazard: "pothole_cavity_detected",
     expectedSeverity: 8,
@@ -41,18 +42,18 @@ const PRESET_HAZARD_SNAPSHOTS = [
   },
   {
     name: "Open Manhole / Void",
-    dept: "Water Supply" as Department,
+    dept: "Sewerage & Drainage" as Department,
     url: "https://images.unsplash.com/photo-1584467735871-8e85353a8413?auto=format&fit=crop&q=80&w=800",
     hazard: "open_manhole_hazard",
     expectedSeverity: 9,
     ward: "Ward 07 - Shivajinagar / FC Road",
     lat: 18.5314,
     lng: 73.8446,
-    desc: "Uncovered stormwater drain void on pedestrian sidewalk posing fatal fall hazard.",
+    desc: "Uncovered sewerage manhole void on pedestrian sidewalk posing fatal fall hazard.",
   },
   {
     name: "Overflowing Garbage Dump",
-    dept: "Sanitation" as Department,
+    dept: "Solid Waste & Sanitation" as Department,
     url: "https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&q=80&w=800",
     hazard: "waste_overflow",
     expectedSeverity: 6,
@@ -62,19 +63,19 @@ const PRESET_HAZARD_SNAPSHOTS = [
     desc: "Municipal refuse bin overflowing onto road with health hazard and stray animal blockage.",
   },
   {
-    name: "Dangling Live Wire",
-    dept: "Electrical & Power" as Department,
+    name: "Broken Traffic Signal & Live Wire",
+    dept: "Electrical & Traffic Signals" as Department,
     url: "https://images.unsplash.com/photo-1509114397022-ed747cca3f65?auto=format&fit=crop&q=80&w=800",
     hazard: "live_wire_hazard",
     expectedSeverity: 10,
     ward: "Ward 02 - Aundh / Baner",
     lat: 18.5590,
     lng: 73.7868,
-    desc: "Overhead electric power line snapped loose and dangling near pedestrian bus stop.",
+    desc: "Overhead electric power line / signal cable snapped loose near pedestrian bus stop.",
   },
   {
     name: "Multi-Hazard: Waterlogging & Waste",
-    dept: "Sanitation" as Department,
+    dept: "Water Drainage" as Department,
     url: "https://images.unsplash.com/photo-1547683905-f686c993aae5?auto=format&fit=crop&q=80&w=800",
     hazard: "compound_waste_waterlogging_hazard",
     expectedSeverity: 8,
@@ -94,17 +95,6 @@ const PRESET_HAZARD_SNAPSHOTS = [
     lng: 73.8797,
     desc: "Autonomous AI Vision detected active fire combustion with heavy rising smoke plume. Immediate P0 fire tender dispatch triggered.",
   },
-];
-
-const PUNE_PMC_WARDS = [
-  "Ward 12 - Kothrud / Karve Road",
-  "Ward 07 - Shivajinagar / FC Road",
-  "Ward 02 - Aundh / Baner",
-  "Ward 09 - Deccan Gymkhana",
-  "Ward 15 - Hadapsar / Magarpatta",
-  "Ward 21 - Swargate / Sarasbaug",
-  "Ward 04 - Kasba Peth / Budhwar Peth",
-  "Ward 18 - Viman Nagar / Kalyani Nagar",
 ];
 
 export default function MediaOnlyUpload() {
@@ -128,29 +118,119 @@ export default function MediaOnlyUpload() {
   const [scanTelemetry, setScanTelemetry] = useState<string>("");
   const [analyzedCase, setAnalyzedCase] = useState<CivicCase | null>(null);
   const [rawAiResponse, setRawAiResponse] = useState<any>(null);
+  // Real AI severity from the backend (dynamic 1-10); falls back to the priority bucket only if missing
+  const aiSeverity: number = (() => {
+    const s = Number(rawAiResponse?.ai_severity ?? rawAiResponse?.priority);
+    if (Number.isFinite(s) && s > 0) return Math.min(10, Math.round(s));
+    const p = analyzedCase?.priority;
+    return p === "Emergency" ? 9 : p === "High" ? 7 : p === "Medium" ? 5 : 3;
+  })();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [usedPreset, setUsedPreset] = useState<string | null>(null);
 
+  // Batch (Up to 10 Images) Alert Analysis States
+  const [batchFiles, setBatchFiles] = useState<File[]>([]);
+  const [batchPreviews, setBatchPreviews] = useState<string[]>([]);
+  const [batchResult, setBatchResult] = useState<{
+    total_images: number;
+    alerts_detected: number;
+    emergency_count: number;
+    review_count?: number;
+    safe_count: number;
+    departments_flagged: string[];
+    results: Array<{
+      index: number;
+      filename: string;
+      has_hazard: boolean;
+      is_emergency: boolean;
+      review_status?: string;
+      alert_title: string;
+      description: string;
+      department: string;
+      secondary_departments: string[];
+      multi_hazard: boolean;
+      intent: string;
+      severity: number;
+      priority: string;
+      confidence: number;
+      tags: string[];
+    }>;
+  } | null>(null);
+  const [filingBatchIndex, setFilingBatchIndex] = useState<number | null>(null);
+  const [filedBatchCases, setFiledBatchCases] = useState<Record<number, string>>({});
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Handle local file selection
-  const handleFileChange = (file: File) => {
-    if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) {
-      setErrorMessage("Please select a valid image (.jpg, .png, .webp) or video (.mp4) file.");
+  // Handle single or multi-image selection (up to 10 images)
+  const handleFilesSelected = (fileList: FileList | File[]) => {
+    const incoming = Array.from(fileList);
+    if (incoming.length === 0) return;
+
+    if (incoming.length === 1 && batchFiles.length === 0) {
+      const file = incoming[0];
+      if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) {
+        setErrorMessage("Please select a valid image (.jpg, .png, .webp) or video (.mp4) file.");
+        return;
+      }
+      setErrorMessage(null);
+      setUsedPreset(null);
+      setAnalyzedCase(null);
+      setBatchResult(null);
+      setSelectedFile(file);
+      setPreviewUrl(URL.createObjectURL(file));
       return;
     }
-    setErrorMessage(null);
+
+    const combined = [...batchFiles, ...(selectedFile ? [selectedFile] : []), ...incoming].filter(
+      (f, idx, arr) =>
+        f.type.startsWith("image/") &&
+        arr.findIndex((other) => other.name === f.name && other.size === f.size) === idx
+    );
+
+    if (combined.length === 0) {
+      setErrorMessage("Batch alert scan supports image files (.jpg, .png, .webp) up to 10 photos.");
+      return;
+    }
+    if (combined.length > 10) {
+      setErrorMessage("Maximum 10 images allowed per batch alert scan. Keeping first 10 images.");
+    } else {
+      setErrorMessage(null);
+    }
+
+    const capped = combined.slice(0, 10);
+    setSelectedFile(null);
+    setPreviewUrl(null);
     setUsedPreset(null);
     setAnalyzedCase(null);
-    setSelectedFile(file);
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
+    setBatchResult(null);
+    setFiledBatchCases({});
+    setBatchFiles(capped);
+    setBatchPreviews(capped.map((f) => URL.createObjectURL(f)));
+  };
+
+  const handleRemoveBatchFile = (index: number) => {
+    const nextFiles = batchFiles.filter((_, i) => i !== index);
+    const nextPreviews = batchPreviews.filter((_, i) => i !== index);
+    setBatchFiles(nextFiles);
+    setBatchPreviews(nextPreviews);
+    setBatchResult(null);
+    setFiledBatchCases({});
+    if (nextFiles.length === 1) {
+      setSelectedFile(nextFiles[0]);
+      setPreviewUrl(nextPreviews[0]);
+      setBatchFiles([]);
+      setBatchPreviews([]);
+    }
   };
 
   // Handle Preset Selection
   const handleSelectPreset = async (preset: typeof PRESET_HAZARD_SNAPSHOTS[0]) => {
     setErrorMessage(null);
     setAnalyzedCase(null);
+    setBatchFiles([]);
+    setBatchPreviews([]);
+    setBatchResult(null);
+    setFiledBatchCases({});
     setUsedPreset(preset.name);
     setPreviewUrl(preset.url);
     setSelectedWard(preset.ward);
@@ -197,10 +277,113 @@ export default function MediaOnlyUpload() {
     setPreviewUrl(null);
     setAnalyzedCase(null);
     setRawAiResponse(null);
+    setBatchFiles([]);
+    setBatchPreviews([]);
+    setBatchResult(null);
+    setFiledBatchCases({});
     setErrorMessage(null);
     setUsedPreset(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
+    }
+  };
+
+  // Batch Analysis: Calls POST /api/v1/cases/analyze-batch (up to 10 images)
+  const handleAnalyzeBatch = async () => {
+    if (batchFiles.length === 0) return;
+
+    setIsScanning(true);
+    setErrorMessage(null);
+    setAnalyzedCase(null);
+    setBatchResult(null);
+    setScanStep(1);
+    setScanTelemetry(`Uploading ${batchFiles.length} images to /api/v1/cases/analyze-batch...`);
+
+    const timer1 = setTimeout(() => {
+      setScanStep(2);
+      setScanTelemetry(`Running Civic Vision AI across ${batchFiles.length} snapshots...`);
+    }, 500);
+    const timer2 = setTimeout(() => {
+      setScanStep(3);
+      setScanTelemetry("Aggregating hazard alerts, severities & department routing...");
+    }, 1200);
+
+    try {
+      const formData = new FormData();
+      batchFiles.forEach((f) => formData.append("files", f));
+
+      let data: any = null;
+      try {
+        const res = await fetch("/api/backend/cases/analyze-batch", { method: "POST", body: formData });
+        if (res.ok) data = await res.json();
+      } catch {
+        // Fallback to direct localhost:8000
+      }
+
+      if (!data) {
+        const directRes = await fetch("http://localhost:8000/api/v1/cases/analyze-batch", {
+          method: "POST",
+          body: formData,
+        });
+        if (!directRes.ok) {
+          throw new Error(`Batch scan failed (${directRes.status})`);
+        }
+        data = await directRes.json();
+      }
+
+      clearTimeout(timer1);
+      clearTimeout(timer2);
+      setScanStep(4);
+      setBatchResult(data);
+      addToast(
+        "Batch Alert Scan Complete",
+        `Scanned ${data.total_images} images: ${data.alerts_detected} alert(s), ${data.safe_count} safe.`,
+        data.alerts_detected > 0 ? "info" : "success"
+      );
+    } catch (err: any) {
+      clearTimeout(timer1);
+      clearTimeout(timer2);
+      setErrorMessage(err?.message || "Could not reach backend batch alert endpoint (/api/v1/cases/analyze-batch).");
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  // Optional 1-click ticket filing for any confirmed alert in batch results
+  const handleRegisterBatchItem = async (index: number) => {
+    const file = batchFiles[index];
+    if (!file) return;
+    setFilingBatchIndex(index);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      if (selectedWard) formData.append("ward", selectedWard);
+      if (latitude) formData.append("latitude", String(latitude));
+      if (longitude) formData.append("longitude", String(longitude));
+      formData.append("notify_me_via", notifyPreference);
+
+      let backendData: any = null;
+      try {
+        const res = await fetch("/api/backend/cases/media-only", { method: "POST", body: formData });
+        if (res.ok) backendData = await res.json();
+      } catch {}
+      if (!backendData) {
+        const directRes = await fetch("http://localhost:8000/api/v1/cases/media-only", {
+          method: "POST",
+          body: formData,
+        });
+        if (directRes.ok) backendData = await directRes.json();
+      }
+
+      if (backendData) {
+        const saved = addBackendCase(backendData);
+        setFiledBatchCases((prev) => ({ ...prev, [index]: saved.id }));
+        addToast("Alert Filed as Case", `Registered ${saved.id} (${saved.department})`, "success");
+      } else {
+        setErrorMessage("Failed to register confirmed alert as a case.");
+      }
+    } finally {
+      setFilingBatchIndex(null);
     }
   };
 
@@ -292,7 +475,7 @@ export default function MediaOnlyUpload() {
         const presetMatch = PRESET_HAZARD_SNAPSHOTS.find((p) => p.name === usedPreset);
         const fileNameLower = selectedFile.name.toLowerCase();
 
-        let detectedDept: Department = "Transportation";
+        let detectedDept: Department = "Roads & Infrastructure";
         let detectedIntent = "pothole_cavity_detected";
         let title = "ROAD HAZARD: Asphalt Fracture & Pothole";
         let severity = 8;
@@ -301,8 +484,10 @@ export default function MediaOnlyUpload() {
 
         const hasWater = fileNameLower.includes("water") || fileNameLower.includes("flood") || fileNameLower.includes("drain") || fileNameLower.includes("pipe");
         const hasWaste = fileNameLower.includes("waste") || fileNameLower.includes("garbage") || fileNameLower.includes("trash") || fileNameLower.includes("litter");
-        const hasElectric = fileNameLower.includes("electric") || fileNameLower.includes("wire") || fileNameLower.includes("cable");
+        const hasElectric = fileNameLower.includes("electric") || fileNameLower.includes("wire") || fileNameLower.includes("cable") || fileNameLower.includes("signal");
         const hasFire = fileNameLower.includes("fire") || fileNameLower.includes("flame") || fileNameLower.includes("smoke") || fileNameLower.includes("burn") || fileNameLower.includes("blaze");
+        const hasManholeSewer = fileNameLower.includes("manhole") || fileNameLower.includes("sewer") || fileNameLower.includes("sewage");
+        const hasTraffic = fileNameLower.includes("traffic") || fileNameLower.includes("congestion") || fileNameLower.includes("jam");
 
         if (presetMatch) {
           detectedDept = presetMatch.dept;
@@ -323,49 +508,72 @@ export default function MediaOnlyUpload() {
           title = "CRITICAL EMERGENCY: Active Fire Outbreak";
           priority = "Emergency";
           tags = ["#active_fire_outbreak", "#fire_department", "#heavy_smoke_plume", "#p0_emergency"];
+        } else if (hasManholeSewer) {
+          detectedDept = "Sewerage & Drainage";
+          detectedIntent = "open_manhole_hazard";
+          severity = 9;
+          title = "CRITICAL HAZARD: Open Manhole / Choked Sewage Drain";
+          priority = "Emergency";
+          tags = ["#open_manhole_hazard", "#sewerage_drainage", "#fall_risk"];
         } else if (hasWater && hasWaste) {
-          detectedDept = "Sanitation";
+          detectedDept = "Solid Waste & Sanitation";
           detectedIntent = "compound_waste_waterlogging_hazard";
           severity = 8;
           title = "MULTI-HAZARD CIVIC ALERT: Street Waterlogging & Overflowing Solid Waste";
           priority = "High";
-          tags = ["#multi_hazard", "#street_waterlogging", "#solid_waste", "#sanitation", "#water_supply"];
+          tags = ["#multi_hazard", "#street_waterlogging", "#solid_waste", "#water_drainage"];
         } else if (hasWater && hasElectric) {
-          detectedDept = "Electrical & Power";
+          detectedDept = "Electrical & Traffic Signals";
           detectedIntent = "live_wire_water_hazard";
           severity = 10;
           title = "CRITICAL P0 EMERGENCY: Dangling Live Wire Near Standing Water";
           priority = "Emergency";
           tags = ["#p0_emergency", "#live_wire", "#standing_water", "#electrocution_risk"];
-        } else if (fileNameLower.includes("water") || fileNameLower.includes("pipe") || fileNameLower.includes("drain") || fileNameLower.includes("manhole")) {
+        } else if (fileNameLower.includes("pipe") || fileNameLower.includes("burst") || fileNameLower.includes("leak")) {
           detectedDept = "Water Supply";
           detectedIntent = "water_pipe_leak_hazard";
           severity = 9;
           title = "CRITICAL WATER HAZARD: Pressurized Pipeline Leak";
           priority = "Emergency";
-          tags = ["#water_leak", "#pipeline_rupture", "#flooding_risk"];
+          tags = ["#water_leak", "#pipeline_rupture", "#water_supply"];
+        } else if (hasWater) {
+          detectedDept = "Water Drainage";
+          detectedIntent = "water_drainage_issue";
+          severity = 8;
+          title = "WATER DRAINAGE: Street Waterlogging & Flooding";
+          priority = "High";
+          tags = ["#waterlogging", "#water_drainage", "#street_flooding"];
+        } else if (hasTraffic) {
+          detectedDept = "Traffic Control";
+          detectedIntent = "traffic_congestion";
+          severity = 6;
+          title = "TRAFFIC ALERT: Road Congestion & Bottleneck";
+          priority = "Medium";
+          tags = ["#traffic_congestion", "#traffic_control"];
         } else if (fileNameLower.includes("garbage") || fileNameLower.includes("waste") || fileNameLower.includes("trash")) {
-          detectedDept = "Sanitation";
+          detectedDept = "Solid Waste & Sanitation";
           detectedIntent = "waste_overflow";
           severity = 6;
           title = "SANITATION ALERT: Waste Accumulation & Overflow";
           priority = "Medium";
-          tags = ["#garbage_dump", "#sanitation", "#public_health"];
-        } else if (fileNameLower.includes("electric") || fileNameLower.includes("wire") || fileNameLower.includes("light")) {
-          detectedDept = "Electrical & Power";
+          tags = ["#garbage_dump", "#sanitation", "#solid_waste"];
+        } else if (fileNameLower.includes("electric") || fileNameLower.includes("wire") || fileNameLower.includes("light") || fileNameLower.includes("signal")) {
+          detectedDept = "Electrical & Traffic Signals";
           detectedIntent = "live_wire_hazard";
           severity = 10;
-          title = "CRITICAL EMERGENCY: Loose Electric Cable Exposure";
+          title = "CRITICAL EMERGENCY: Signal Fault / Live Electric Exposure";
           priority = "Emergency";
-          tags = ["#live_wire", "#electrical_hazard", "#pedestrian_danger"];
+          tags = ["#live_wire", "#electrical_signals", "#pedestrian_danger"];
         }
 
         // Dynamic realistic confidence tailored to hazard type and input (e.g., 91.8% to 98.6%)
         const baseConf = detectedDept === "Fire Department" ? 0.985
-          : detectedDept === "Electrical & Power" ? 0.976
-          : detectedDept === "Transportation" ? 0.948
-          : detectedDept === "Sanitation" ? 0.924
+          : detectedDept === "Electrical & Traffic Signals" ? 0.976
+          : detectedDept === "Sewerage & Drainage" ? 0.968
+          : detectedDept === "Roads & Infrastructure" ? 0.948
+          : detectedDept === "Solid Waste & Sanitation" ? 0.924
           : detectedDept === "Water Supply" ? 0.962
+          : detectedDept === "Water Drainage" ? 0.944
           : 0.938;
         const dynamicConfidence = Math.min(0.992, Math.max(0.85, +(baseConf + ((selectedFile.size % 17) - 8) * 0.003).toFixed(3)));
         const confidencePct = (dynamicConfidence * 100).toFixed(1);
@@ -477,15 +685,15 @@ export default function MediaOnlyUpload() {
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
               <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <Camera className="w-4 h-4 text-blue-600" />
-                <span>Media Evidence Upload</span>
+                <span>Media Evidence Upload (1 or up to 10 Images)</span>
               </h2>
-              {previewUrl && (
+              {(previewUrl || batchPreviews.length > 0) && (
                 <button
                   onClick={handleClear}
                   className="text-xs text-rose-600 hover:text-rose-800 font-medium flex items-center gap-1"
                 >
                   <X className="w-3.5 h-3.5" />
-                  <span>Remove Media</span>
+                  <span>{batchPreviews.length > 0 ? `Clear All (${batchPreviews.length})` : "Remove Media"}</span>
                 </button>
               )}
             </div>
@@ -494,16 +702,56 @@ export default function MediaOnlyUpload() {
             <input
               type="file"
               ref={fileInputRef}
-              accept="image/*,video/mp4"
+              multiple
+              accept="image/*,video/mp4,video/quicktime,video/webm,video/x-msvideo,video/x-matroska,video/3gpp"
               onChange={(e) => {
-                if (e.target.files && e.target.files[0]) {
-                  handleFileChange(e.target.files[0]);
+                if (e.target.files && e.target.files.length > 0) {
+                  handleFilesSelected(e.target.files);
                 }
+                e.target.value = "";
               }}
               className="hidden"
             />
 
-            {!previewUrl ? (
+            {batchPreviews.length > 0 ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs text-slate-600 bg-slate-50 border border-slate-200 px-3 py-2 rounded-md">
+                  <span className="font-semibold">
+                    Batch Alert Mode: {batchFiles.length} / 10 images queued
+                  </span>
+                  {batchFiles.length < 10 && (
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="text-blue-600 hover:text-blue-800 font-semibold"
+                    >
+                      + Add More
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {batchPreviews.map((url, idx) => (
+                    <div
+                      key={idx}
+                      className="relative rounded-md overflow-hidden border border-slate-200 bg-slate-900 aspect-square group"
+                    >
+                      <img src={url} alt={batchFiles[idx]?.name || `Image ${idx + 1}`} className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveBatchFile(idx)}
+                        className="absolute top-1 right-1 bg-slate-950/80 text-white rounded-full p-0.5 hover:bg-rose-600 transition"
+                        title="Remove image"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                      <div className="absolute bottom-0 inset-x-0 bg-slate-950/75 text-white text-[10px] font-mono px-1.5 py-0.5 truncate">
+                        {idx + 1}. {batchFiles[idx]?.name}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : !previewUrl ? (
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -513,8 +761,8 @@ export default function MediaOnlyUpload() {
                 onDrop={(e) => {
                   e.preventDefault();
                   setIsDragOver(false);
-                  if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-                    handleFileChange(e.dataTransfer.files[0]);
+                  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    handleFilesSelected(e.dataTransfer.files);
                   }
                 }}
                 onClick={() => fileInputRef.current?.click()}
@@ -528,10 +776,10 @@ export default function MediaOnlyUpload() {
                   <Upload className="w-7 h-7" />
                 </div>
                 <h3 className="text-sm font-bold text-slate-800">
-                  Drag and drop photo or video here
+                  Drag and drop 1 photo/video or up to 10 images
                 </h3>
                 <p className="text-xs text-slate-500 mt-1 max-w-xs">
-                  Supports JPG, PNG, WEBP, or MP4. No text forms required — AI will auto-generate title, description, and routing.
+                  Select 1 file to file a grievance, or select 2–10 images to run a multi-image hazard alert scan.
                 </p>
                 <button
                   type="button"
@@ -650,11 +898,11 @@ export default function MediaOnlyUpload() {
 
           {/* Trigger Button */}
           <button
-            onClick={handleAnalyzeAndSubmit}
-            disabled={!selectedFile || isScanning}
-            style={{ backgroundColor: selectedFile && !isScanning ? "#172E5D" : undefined }}
+            onClick={batchFiles.length > 0 ? handleAnalyzeBatch : handleAnalyzeAndSubmit}
+            disabled={(!selectedFile && batchFiles.length === 0) || isScanning}
+            style={{ backgroundColor: (selectedFile || batchFiles.length > 0) && !isScanning ? "#172E5D" : undefined }}
             className={`w-full py-3 px-4 rounded-lg text-white font-semibold text-sm transition shadow-sm flex items-center justify-center gap-2 cursor-pointer ${
-              !selectedFile || isScanning
+              (!selectedFile && batchFiles.length === 0) || isScanning
                 ? "bg-slate-300 cursor-not-allowed text-slate-500 shadow-none"
                 : "hover:opacity-95"
             }`}
@@ -662,7 +910,16 @@ export default function MediaOnlyUpload() {
             {isScanning ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin text-white" />
-                <span>Running Multi-Agent Vision Triage...</span>
+                <span>
+                  {batchFiles.length > 0
+                    ? `Scanning ${batchFiles.length} Images For Alerts...`
+                    : "Running Multi-Agent Vision Triage..."}
+                </span>
+              </>
+            ) : batchFiles.length > 0 ? (
+              <>
+                <Sparkles className="w-4 h-4 text-amber-300" />
+                <span>Analyze Alerts ({batchFiles.length} Images)</span>
               </>
             ) : (
               <>
@@ -711,8 +968,146 @@ export default function MediaOnlyUpload() {
             </div>
           )}
 
-          {/* Analyzed Case Result Card */}
-          {analyzedCase ? (
+          {/* Batch Alert Analysis Results (Up to 10 Images) */}
+          {batchResult ? (
+            <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Batch Alert Analysis Summary
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Evaluated {batchResult.total_images} image(s) through Civic Vision AI.
+                  </p>
+                </div>
+                <button
+                  onClick={handleClear}
+                  className="text-xs text-slate-600 hover:text-slate-900 font-medium border border-slate-200 px-2.5 py-1 rounded"
+                >
+                  Clear Batch
+                </button>
+              </div>
+
+              <div className="grid grid-cols-5 gap-2 text-center">
+                <div className="p-2.5 rounded bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] text-slate-500 uppercase block">Scanned</span>
+                  <span className="text-base font-bold text-slate-900">{batchResult.total_images}</span>
+                </div>
+                <div className="p-2.5 rounded bg-amber-50 border border-amber-200">
+                  <span className="text-[10px] text-amber-700 uppercase block">Alerts</span>
+                  <span className="text-base font-bold text-amber-800">{batchResult.alerts_detected}</span>
+                </div>
+                <div className="p-2.5 rounded bg-rose-50 border border-rose-200">
+                  <span className="text-[10px] text-rose-700 uppercase block">Emergency</span>
+                  <span className="text-base font-bold text-rose-800">{batchResult.emergency_count}</span>
+                </div>
+                <div className="p-2.5 rounded bg-blue-50 border border-blue-200">
+                  <span className="text-[10px] text-blue-700 uppercase block">Review</span>
+                  <span className="text-base font-bold text-blue-800">{batchResult.review_count ?? 0}</span>
+                </div>
+                <div className="p-2.5 rounded bg-emerald-50 border border-emerald-200">
+                  <span className="text-[10px] text-emerald-700 uppercase block">Safe</span>
+                  <span className="text-base font-bold text-emerald-800">{batchResult.safe_count}</span>
+                </div>
+              </div>
+
+              <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
+                {batchResult.results.map((item) => (
+                  <div
+                    key={item.index}
+                    className={`border rounded-lg p-3 flex gap-3 items-start ${
+                      item.is_emergency
+                        ? "border-rose-300 bg-rose-50/40"
+                        : item.review_status === "needs_manual_review"
+                        ? "border-blue-300 bg-blue-50/30"
+                        : item.has_hazard
+                        ? "border-amber-300 bg-amber-50/30"
+                        : "border-slate-200 bg-slate-50/50"
+                    }`}
+                  >
+                    {batchPreviews[item.index] && (
+                      <img
+                        src={batchPreviews[item.index]}
+                        alt={item.filename}
+                        className="w-16 h-16 rounded object-cover border border-slate-200 shrink-0"
+                      />
+                    )}
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 truncate">
+                          {item.index + 1}. {item.alert_title}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
+                            item.is_emergency
+                              ? "bg-rose-600 text-white"
+                              : item.review_status === "needs_manual_review"
+                              ? "bg-blue-600 text-white"
+                              : item.has_hazard
+                              ? "bg-amber-500 text-white"
+                              : "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                          }`}
+                        >
+                          {item.is_emergency
+                            ? "EMERGENCY"
+                            : item.review_status === "needs_manual_review"
+                            ? "REVIEW"
+                            : item.has_hazard
+                            ? "ALERT"
+                            : "SAFE"}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                        <span className="font-mono text-slate-500 truncate max-w-[160px]">{item.filename}</span>
+                        <span>
+                          Dept: <strong className="text-slate-800">{item.department}</strong>
+                        </span>
+                        <span>
+                          Severity: <strong className="font-mono">{item.severity}/10</strong>
+                        </span>
+                        <span>
+                          Conf: <strong className="font-mono">{(item.confidence * 100).toFixed(1)}%</strong>
+                        </span>
+                      </div>
+
+                      <p className="text-[11px] text-slate-600 line-clamp-2">{item.description}</p>
+
+                      <div className="flex items-center justify-between pt-1">
+                        <div className="flex flex-wrap gap-1">
+                          {item.tags.slice(0, 3).map((tag, ti) => (
+                            <span
+                              key={ti}
+                              className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-white border border-slate-200 text-slate-600"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+
+                        {item.has_hazard && (
+                          filedBatchCases[item.index] ? (
+                            <span className="text-[11px] font-mono font-semibold text-emerald-700">
+                              Filed: {filedBatchCases[item.index]}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleRegisterBatchItem(item.index)}
+                              disabled={filingBatchIndex === item.index}
+                              className="text-[11px] font-semibold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded transition shrink-0"
+                            >
+                              {filingBatchIndex === item.index ? "Filing..." : "Register Case"}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : analyzedCase ? (
             <div className="bg-white border border-slate-200 rounded-lg p-5 sm:p-6 shadow-sm space-y-5 animate-fadeIn">
               {/* Success Alert Header */}
               <div className="flex items-start justify-between pb-4 border-b border-slate-100">
@@ -749,29 +1144,16 @@ export default function MediaOnlyUpload() {
                     AI Hazard Severity Assessment
                   </span>
                   <span className="font-mono font-bold text-slate-900 text-sm">
-                    {analyzedCase.priority === "Emergency"
-                      ? "9 / 10 (Critical Incident)"
-                      : analyzedCase.priority === "High"
-                      ? "7.5 / 10 (High Priority)"
-                      : "5 / 10 (Standard Priority)"}
+                    {`${aiSeverity} / 10 (${
+                      aiSeverity >= 9 ? "Critical Incident" : aiSeverity >= 7 ? "High Priority" : aiSeverity >= 4 ? "Standard Priority" : "Low Risk"
+                    })`}
                   </span>
                 </div>
                 <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
                   <div
-                    style={{
-                      width:
-                        analyzedCase.priority === "Emergency"
-                          ? "92%"
-                          : analyzedCase.priority === "High"
-                          ? "75%"
-                          : "50%",
-                    }}
+                    style={{ width: `${Math.max(5, aiSeverity * 10)}%` }}
                     className={`h-full transition-all duration-500 ${
-                      analyzedCase.priority === "Emergency"
-                        ? "bg-rose-600"
-                        : analyzedCase.priority === "High"
-                        ? "bg-amber-500"
-                        : "bg-blue-600"
+                      aiSeverity >= 9 ? "bg-rose-600" : aiSeverity >= 7 ? "bg-amber-500" : aiSeverity >= 4 ? "bg-blue-600" : "bg-emerald-500"
                     }`}
                   />
                 </div>

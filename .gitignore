@@ -10,3 +10,14 @@ ENV/
 .pytest_cache/
 htmlcov/
 alembic.ini
+
+/datasets/
+/runs/
+/colab_project_bundle/
+/uploads/
+/weights/
+/_kaggle_downloads/
+/*.pt
+*.zip
+*.backup*.pt
+/app/models/weights/backup_pre_kaggle/

@@ -36,6 +36,7 @@ class CaseResponse(CaseBase):
     updated_at: datetime
     citizen_notification_preference: Optional[str] = None
     attachments: List[MediaResponse] = []
+    bounding_boxes: List[dict] = []
 
     class Config:
         from_attributes = True

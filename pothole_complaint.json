@@ -1,0 +1,9 @@
+{
+  "title": "Severe Pothole on Main Street",
+  "description": "A deep and hazardous pothole has formed near the intersection of 5th Avenue and Main Street. It is damaging vehicle tires and causing severe traffic slowdowns. Needs immediate asphalt patching.",
+  "latitude": 19.0760,
+  "longitude": 72.8777,
+  "ward": "Ward-12 (North)",
+  "priority": 3,
+  "notify_me_via": "sms"
+}

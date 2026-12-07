@@ -3,11 +3,12 @@ import json
 import logging
 
 # We will read this from env in production, but hardcode for local dev for now
-RABBITMQ_URL = "amqp://civic_queue:queue_pass@localhost:5672/"
+RABBITMQ_URL = "amqp://civic_queue:queue_pass@localhost:5672/?heartbeat=0"
 
 def get_connection():
     try:
         parameters = pika.URLParameters(RABBITMQ_URL)
+        parameters.heartbeat = 0
         connection = pika.BlockingConnection(parameters)
         return connection
     except Exception as e:

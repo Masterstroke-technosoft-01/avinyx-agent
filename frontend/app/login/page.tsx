@@ -20,18 +20,20 @@ import {
   HeartHandshake
 } from "lucide-react";
 import { useApp } from "../../context/AppContext";
+import { ALL_DEPARTMENTS, DEPT_ADMIN_EMAIL, DEPT_TO_SLUG } from "../../data/departments";
 import { UserRole, Department } from "../../types";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login, switchDemoRole } = useApp();
+  const { authenticateUser } = useApp();
 
   const [userType, setUserType] = useState<"Citizen" | "Department Admin" | "Super Admin">("Citizen");
-  const [selectedDept, setSelectedDept] = useState<Department>("Transportation");
-  const [email, setEmail] = useState("priya.sharma@civic.in");
+  const [selectedDept, setSelectedDept] = useState<Department>("Roads & Infrastructure");
+  const [email, setEmail] = useState("priya.sharma@example.com");
   const [password, setPassword] = useState("password123");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Auto-fill sample credentials based on userType dropdown
@@ -39,15 +41,18 @@ export default function LoginPage() {
     setUserType(type);
     setErrorMsg(null);
     if (type === "Super Admin") {
-      setEmail("admin@city.gov");
+      setEmail("superadmin@civic.gov");
+      setPassword("admin123");
     } else if (type === "Department Admin") {
-      setEmail("transport@city.gov");
+      setEmail("dept.roads@civic.gov");
+      setPassword("admin123");
     } else {
-      setEmail("priya.sharma@civic.in");
+      setEmail("priya.sharma@example.com");
+      setPassword("password123");
     }
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
 
@@ -55,25 +60,21 @@ export default function LoginPage() {
     if (userType === "Super Admin") role = "super_admin";
     if (userType === "Department Admin") role = "dept_admin";
 
-    const ok = login(email, password, role);
-    if (ok) {
+    setIsSubmitting(true);
+    const res = await authenticateUser(email, password, role);
+    setIsSubmitting(false);
+
+    if (res.ok) {
       if (role === "super_admin") {
         router.push("/superadmin");
       } else if (role === "dept_admin") {
-        const slugMap: Record<string, string> = {
-          Transportation: "transportation",
-          Sanitation: "sanitation",
-          "Water Supply": "water-supply",
-          "Public Works": "public-works",
-          "Electrical & Power": "electrical",
-          "Public Health": "public-health",
-        };
-        router.push(`/department/${slugMap[selectedDept] || "transportation"}`);
+        const assignedDept = res.user?.department || selectedDept;
+        router.push(`/department/${DEPT_TO_SLUG[assignedDept] || "roads-infrastructure"}`);
       } else {
         router.push("/citizen");
       }
     } else {
-      setErrorMsg("Invalid credentials. Please verify your email and password.");
+      setErrorMsg(res.error || "Invalid credentials. Please verify your email and password.");
     }
   };
 
@@ -207,15 +208,19 @@ export default function LoginPage() {
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">Target Department</label>
                   <select
                     value={selectedDept}
-                    onChange={(e) => setSelectedDept(e.target.value as Department)}
+                    onChange={(e) => {
+                      const d = e.target.value as Department;
+                      setSelectedDept(d);
+                      setEmail(DEPT_ADMIN_EMAIL[d] || "dept.roads@civic.gov");
+                      setPassword("admin123");
+                    }}
                     className="w-full px-4 py-2.5 text-xs font-semibold rounded-xl border border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 bg-white text-slate-800 outline-none transition"
                   >
-                    <option value="Transportation">Transportation</option>
-                    <option value="Sanitation">Sanitation</option>
-                    <option value="Water Supply">Water Supply</option>
-                    <option value="Public Works">Public Works</option>
-                    <option value="Electrical & Power">Electrical & Power</option>
-                    <option value="Public Health">Public Health</option>
+                    {ALL_DEPARTMENTS.map((dept) => (
+                      <option key={dept} value={dept}>
+                        {dept}
+                      </option>
+                    ))}
                   </select>
                 </div>
               )}
@@ -281,9 +286,10 @@ export default function LoginPage() {
               {/* Submit Button */}
               <button
                 type="submit"
-                className="w-full py-3 bg-[#0B1E36] hover:bg-[#132C4C] text-white rounded-xl text-xs font-bold transition shadow-md shadow-slate-900/20 flex items-center justify-center gap-2 mt-2"
+                disabled={isSubmitting}
+                className="w-full py-3 bg-[#0B1E36] hover:bg-[#132C4C] disabled:opacity-60 text-white rounded-xl text-xs font-bold transition shadow-md shadow-slate-900/20 flex items-center justify-center gap-2 mt-2"
               >
-                <span>Login</span>
+                <span>{isSubmitting ? "Signing In..." : "Login"}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
@@ -291,7 +297,7 @@ export default function LoginPage() {
             <div className="pt-4 border-t border-slate-100 text-center">
               <p className="text-xs text-slate-500">
                 Don't have an account?{" "}
-                <Link href="/citizen" className="font-bold text-blue-600 hover:underline">
+                <Link href="/login/citizen" className="font-bold text-blue-600 hover:underline">
                   Sign Up
                 </Link>
               </p>

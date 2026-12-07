@@ -18,19 +18,20 @@ import { useApp } from "../../../context/AppContext";
 
 export default function CitizenLoginPage() {
   const router = useRouter();
-  const { login, registerCitizen } = useApp();
+  const { authenticateUser, registerCitizenAccount } = useApp();
 
   const [isRegisterMode, setIsRegisterMode] = useState(false);
-  const [email, setEmail] = useState("rajesh.kumar@gmail.com");
-  const [password, setPassword] = useState("citizen123");
+  const [email, setEmail] = useState("priya.sharma@example.com");
+  const [password, setPassword] = useState("password123");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -49,18 +50,24 @@ export default function CitizenLoginPage() {
         return;
       }
 
-      const ok = registerCitizen(name.trim(), email.trim(), password, phone.trim());
-      if (ok) {
+      setIsSubmitting(true);
+      const res = await registerCitizenAccount(name.trim(), email.trim(), password, phone.trim());
+      setIsSubmitting(false);
+      if (res.ok) {
         setSuccessMsg("Citizen account registered! Redirecting to your complaints dashboard...");
-        setTimeout(() => router.push("/citizen"), 1000);
+        setTimeout(() => router.push("/citizen"), 600);
+      } else {
+        setErrorMsg(res.error || "Registration failed. This email may already exist.");
       }
     } else {
-      const ok = login(email, password, "citizen");
-      if (ok) {
+      setIsSubmitting(true);
+      const res = await authenticateUser(email, password, "citizen");
+      setIsSubmitting(false);
+      if (res.ok) {
         setSuccessMsg("Login successful! Redirecting...");
-        setTimeout(() => router.push("/citizen"), 800);
+        setTimeout(() => router.push("/citizen"), 500);
       } else {
-        setErrorMsg("Invalid credentials. You can use rajesh.kumar@gmail.com / citizen123");
+        setErrorMsg(res.error || "Invalid credentials. Try priya.sharma@example.com or register a new citizen account.");
       }
     }
   };
@@ -218,9 +225,18 @@ export default function CitizenLoginPage() {
 
           <button
             type="submit"
-            className="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-md shadow-sky-600/20"
+            disabled={isSubmitting}
+            className="w-full py-2.5 bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-md shadow-sky-600/20"
           >
-            <span>{isRegisterMode ? "Create Account & Sign In" : "Sign In as Citizen"}</span>
+            <span>
+              {isSubmitting
+                ? isRegisterMode
+                  ? "Creating Account..."
+                  : "Signing In..."
+                : isRegisterMode
+                ? "Create Account & Sign In"
+                : "Sign In as Citizen"}
+            </span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>

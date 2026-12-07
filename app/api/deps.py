@@ -1,3 +1,4 @@
+from uuid import UUID
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 # pyrefly: ignore [missing-import]
@@ -32,7 +33,15 @@ def get_current_user(
             detail="Could not validate credentials",
         )
         
-    user = db.query(User).filter(User.id == token_data.sub).first()
+    try:
+        user_uuid = UUID(str(token_data.sub))
+    except (ValueError, TypeError):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+        )
+
+    user = db.query(User).filter(User.id == user_uuid).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     if not user.is_active:

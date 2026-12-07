@@ -23,4 +23,7 @@ api_router.include_router(websockets.router, prefix="/ws", tags=["websockets"])
 from app.api.v1 import admin
 api_router.include_router(admin.router, prefix="/admin", tags=["admin"])
 
+from app.api.v1 import vms
+api_router.include_router(vms.router, prefix="/vms", tags=["vms"])
+
 # Additional routers will be included here in later phases (auth, users, cases, etc.)

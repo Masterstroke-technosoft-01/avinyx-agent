@@ -35,6 +35,7 @@ interface AdvancedCaseTableProps {
   onStatusChange?: (status: string) => void;
   controlledPriority?: string;
   onPriorityChange?: (priority: string) => void;
+  hideDeptFilter?: boolean;
 }
 
 export default function AdvancedCaseTable({
@@ -46,6 +47,7 @@ export default function AdvancedCaseTable({
   onStatusChange,
   controlledPriority,
   onPriorityChange,
+  hideDeptFilter = false,
 }: AdvancedCaseTableProps) {
   const { setSelectedCase, bulkUpdateStatus, exportCasesReport } = useApp();
 
@@ -213,24 +215,27 @@ export default function AdvancedCaseTable({
             )}
           </div>
 
-          {/* Department Filter */}
-          <select
-            value={selectedDept}
-            onChange={(e) => {
-              setSelectedDept(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="px-2.5 py-1.5 text-xs rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-slate-400 transition"
-          >
-            <option value="ALL">All Departments</option>
-            <option value="Transportation">Transportation &amp; Roads</option>
-            <option value="Sanitation">Sanitation</option>
-            <option value="Water Supply">Water Supply</option>
-            <option value="Electrical & Power">Electrical &amp; Power</option>
-            <option value="Public Works">Public Works</option>
-            <option value="Public Health">Public Health</option>
-            <option value="Fire Department">Fire Department</option>
-          </select>
+          {/* Department Filter (Super Admin / Public views only) */}
+          {!hideDeptFilter && (
+            <select
+              value={selectedDept}
+              onChange={(e) => {
+                setSelectedDept(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="px-2.5 py-1.5 text-xs rounded border border-slate-200 bg-white text-slate-700 outline-none focus:border-slate-400 transition"
+            >
+              <option value="ALL">All Departments</option>
+              <option value="Fire Department">Fire Department</option>
+              <option value="Sewerage & Drainage">Sewerage &amp; Drainage</option>
+              <option value="Water Supply">Water Supply</option>
+              <option value="Water Drainage">Water Drainage</option>
+              <option value="Roads & Infrastructure">Roads &amp; Infrastructure</option>
+              <option value="Electrical & Traffic Signals">Electrical &amp; Traffic Signals</option>
+              <option value="Solid Waste & Sanitation">Solid Waste &amp; Sanitation</option>
+              <option value="Traffic Control">Traffic Control</option>
+            </select>
+          )}
 
           {/* Status Filter */}
           <select

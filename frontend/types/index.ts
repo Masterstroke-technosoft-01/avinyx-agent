@@ -1,13 +1,14 @@
 export type UserRole = "super_admin" | "dept_admin" | "citizen";
 
 export type Department =
-  | "Transportation"
-  | "Sanitation"
+  | "Fire Department"
+  | "Sewerage & Drainage"
   | "Water Supply"
-  | "Public Works"
-  | "Electrical & Power"
-  | "Public Health"
-  | "Fire Department";
+  | "Water Drainage"
+  | "Roads & Infrastructure"
+  | "Electrical & Traffic Signals"
+  | "Solid Waste & Sanitation"
+  | "Traffic Control";
 
 export type CaseStatus =
   | "Pending"
@@ -74,6 +75,7 @@ export interface User {
 
 export interface Employee {
   id: string;
+  employeeCode?: string;
   name: string;
   email: string;
   phone: string;

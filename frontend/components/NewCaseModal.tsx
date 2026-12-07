@@ -25,29 +25,22 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { Department, CasePriority } from "../types";
+import { PUNE_PMC_WARDS, PUNE_DEFAULT_LOCATION } from "../data/wards";
 import CivicGISMap from "./CivicGISMap";
 
-const WARDS = [
-  "Ward 04 - Malleshwaram West",
-  "Ward 07 - Rajajinagar Industrial",
-  "Ward 12 - Indiranagar / MG Road",
-  "Ward 15 - Koramangala 4th Block",
-  "Ward 19 - Whitefield Tech Zone",
-  "Ward 22 - Jayanagar 7th Block",
-  "Ward 28 - HSR Layout Sector 2",
-];
+const WARDS = PUNE_PMC_WARDS;
 
 const PRESET_HAZARD_SAMPLES = [
   {
     title: "Large Road Pothole",
-    dept: "Transportation" as Department,
+    dept: "Roads & Infrastructure" as Department,
     desc: "Deep crater in asphalt causing two-wheeler skids and tire damage",
     priority: "High" as CasePriority,
     img: "https://images.unsplash.com/photo-1515162816999-a0c47dc192f7?auto=format&fit=crop&q=80&w=800",
   },
   {
     title: "Overflowing Garbage Dumpster",
-    dept: "Sanitation" as Department,
+    dept: "Solid Waste & Sanitation" as Department,
     desc: "Commercial waste container spilling onto pedestrian footpath for 3+ days",
     priority: "Medium" as CasePriority,
     img: "https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&q=80&w=800",
@@ -60,9 +53,9 @@ const PRESET_HAZARD_SAMPLES = [
     img: "https://images.unsplash.com/photo-1585704032915-c3400ca199e7?auto=format&fit=crop&q=80&w=800",
   },
   {
-    title: "Loose High-Voltage Streetlight Cable",
-    dept: "Electrical & Power" as Department,
-    desc: "Hanging spark-prone wire near school gate following storm gusts",
+    title: "Broken Traffic Signal & Live Cable",
+    dept: "Electrical & Traffic Signals" as Department,
+    desc: "Broken traffic light controller with hanging spark-prone wire near school gate",
     priority: "Emergency" as CasePriority,
     img: "https://images.unsplash.com/photo-1509114397022-ed747cca3f65?auto=format&fit=crop&q=80&w=800",
   },
@@ -85,14 +78,17 @@ export default function NewCaseModal() {
   const [dept, setDept] = useState<Department>(
     currentUser?.role === "dept_admin" && currentUser.department
       ? currentUser.department
-      : "Transportation"
+      : "Roads & Infrastructure"
   );
   const [priority, setPriority] = useState<CasePriority>("Medium");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [ward, setWard] = useState(WARDS[2]);
+  const [ward, setWard] = useState(WARDS[0]);
   const [address, setAddress] = useState("");
-  const [coords, setCoords] = useState<{ lat?: number; lng?: number }>({ lat: 12.9716, lng: 77.5946 });
+  const [coords, setCoords] = useState<{ lat?: number; lng?: number }>({
+    lat: PUNE_DEFAULT_LOCATION.lat,
+    lng: PUNE_DEFAULT_LOCATION.lng,
+  });
   const [isDetectingGps, setIsDetectingGps] = useState(false);
   const [gpsDetected, setGpsDetected] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -119,16 +115,16 @@ export default function NewCaseModal() {
           setGpsDetected(true);
         },
         () => {
-          setCoords({ lat: 12.9716, lng: 77.5946 });
-          setAddress("100 Feet Road, Indiranagar, Bengaluru");
+          setCoords({ lat: PUNE_DEFAULT_LOCATION.lat, lng: PUNE_DEFAULT_LOCATION.lng });
+          setAddress(PUNE_DEFAULT_LOCATION.address);
           setIsDetectingGps(false);
           setGpsDetected(true);
         },
         { timeout: 4000 }
       );
     } else {
-      setCoords({ lat: 12.9716, lng: 77.5946 });
-      setAddress("100 Feet Road, Indiranagar, Bengaluru");
+      setCoords({ lat: PUNE_DEFAULT_LOCATION.lat, lng: PUNE_DEFAULT_LOCATION.lng });
+      setAddress(PUNE_DEFAULT_LOCATION.address);
       setIsDetectingGps(false);
       setGpsDetected(true);
     }

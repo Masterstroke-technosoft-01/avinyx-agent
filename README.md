@@ -37,6 +37,9 @@ npm run dev
 
 * **Frontend Application:** [http://localhost:4000](http://localhost:4000)
 
+> **Single-page mode (current):** the app opens straight on one page with three tabs — **AI Photo Scan**, **File a Complaint** (text + address or live GPS + optional photo) and **Complaints & Departments** (latest complaints and the department each was routed to). All other routes redirect to `/` via `frontend/proxy.ts`.
+> To restore the full multi-page app (login, citizen, department, superadmin, VMS), delete `frontend/proxy.ts` and uncomment the original page at the bottom of `frontend/app/page.tsx`.
+
 Other frontend commands (run from `frontend/`):
 ```powershell
 npm run build   # Production build
@@ -89,7 +92,45 @@ Run all Python scripts from the project root (`D:\Civic_System_agent`) using `.v
 .venv\Scripts\pytest.exe test_full_complaint.py -v -s
 ```
 
-#### B. Retrain YOLO Vision Models
+#### B. Real-World Benchmarks (held-out photos — never train on these)
+```powershell
+# Garbage: 89 hand-labelled citizen uploads (datasets/garbage_realworld_test)
+.venv\Scripts\python.exe scripts\eval_garbage_realworld.py app\models\weights\garbage_best.pt --e2e
+
+# Garbage detector box metrics on a dataset split (AP50, P/R/F1, image-level hit / false-alarm)
+.venv\Scripts\python.exe scripts\eval_garbage_models.py --dataset garbage_v3 --split test
+
+# Pothole & flood: 362 real photos through the full pipeline (~12 min)
+.venv\Scripts\python.exe scripts\build_hazard_realworld_test.py datasets\_kaggle_downloads\ui_test   # (re)build the test set
+.venv\Scripts\python.exe scripts\eval_hazard_realworld.py
+```
+
+#### C. Rebuild Clean Training Datasets
+Each builder de-duplicates (SHA-256 + perceptual hash), splits by source photo/video so no image leaks between train and test, and excludes the real-world test sets:
+```powershell
+.venv\Scripts\python.exe scripts\build_garbage_v2.py --out garbage_v3   # one box per garbage pile
+.venv\Scripts\python.exe scripts\build_manhole_v2.py                    # real photos only (synthetic removed)
+.venv\Scripts\python.exe scripts\build_fire_v2.py                       # split by video, no barbecue
+.venv\Scripts\python.exe scripts\build_pothole_v2.py                    # + urban-issues & dashcam potholes
+```
+
+#### D. Train on Kaggle GPU (free T4)
+Kaggle CLI token goes in `~/.kaggle/access_token`. Training scripts live in `scripts/kaggle/<model>_v2/`. **Always use the T4 GPU** (P100 is retired; jobs requesting it stay queued):
+```powershell
+# 1. Upload the dataset folder (first time: create, later: version)
+.venv\Scripts\kaggle.exe datasets create -p "D:\Civic_System_agent\datasets\_kaggle_upload\civic-pothole-v2" -r zip
+.venv\Scripts\kaggle.exe datasets version -p "D:\Civic_System_agent\datasets\_kaggle_upload\civic-pothole-v2" -m "update" -r zip
+
+# 2. Start training
+.venv\Scripts\kaggle.exe kernels push -p "D:\Civic_System_agent\scripts\kaggle\pothole_v2" --accelerator NvidiaTeslaT4
+
+# 3. Check status, then download only the results
+.venv\Scripts\kaggle.exe kernels status vipul0001/civic-pothole-v2-train
+.venv\Scripts\kaggle.exe kernels output vipul0001/civic-pothole-v2-train -p runs\kaggle_pothole_v2 --file-pattern "pothole_v2_*"
+```
+Deploy a new model only if it beats the current one on the real-world benchmark: back up `app/models/weights/<name>_best.pt`, copy the new weights over it, and **restart uvicorn** (models are cached at startup).
+
+#### E. Retrain YOLO Vision Models Locally (CPU — slow)
 ```powershell
 # Retrain all specialist models (detectors + classifiers)
 .venv\Scripts\python.exe scripts\retrain_all_specialists.py all
@@ -109,11 +150,70 @@ Run all Python scripts from the project root (`D:\Civic_System_agent`) using `.v
 1. **Safe-Object Segmentation Masking (`yolov8n-seg.pt`)**: Segments safe urban objects (`person`, `car`, `bus`, `truck`, `motorcycle`, `bicycle`) before color/heuristic inspection so red vehicles or orange clothing do not trigger false emergency alerts.
 2. **Parallel Domain Hazard Agents (`app/services/orchestrator.py`)**:
    * **FireHazardAgent** (`fire_emergency_agent` → `Fire Department`)
-   * **WaterDrainageAgent** (`water_drainage_agent` → `Water Supply`)
-   * **SanitationAgent** (`sanitation_agent` → `Sanitation`)
-   * **RoadSafetyAgent** (`road_safety_agent` → `Transportation`)
-   * **TrafficCongestionAgent** (`traffic_congestion_agent` → `Transportation`)
-3. **Model Weights (`app/models/weights/`)**: Includes `yolov8n-seg.pt`, `yolov8n.pt`, `fire_best.pt`, `garbage_best.pt`, `manhole_best.pt`, `pothole_best.pt`, `waterlogging_best.pt`, and `unified_civic_best.pt`.
+   * **WaterDrainageAgent** (`water_drainage_agent` → `Sewerage & Drainage` / `Water Drainage` / `Water Supply`)
+   * **SanitationAgent** (`sanitation_agent` → `Solid Waste & Sanitation`)
+   * **RoadSafetyAgent** (`road_safety_agent` → `Roads & Infrastructure`)
+   * **TrafficCongestionAgent** (`traffic_congestion_agent` → `Traffic Control`)
+3. **Model Weights (`app/models/weights/`)**: Includes `yolov8n-seg.pt`, `yolov8n.pt`, `fire_best.pt`, `garbage_best.pt`, `manhole_best.pt`, `pothole_best.pt`, `waterlogging_best.pt`, and `unified_civic_best.pt`. Previous versions are kept as `*_best.backup_*.pt`.
+4. **Unified 6-class classifier** (`unified_civic_best.pt`) cross-checks every specialist (e.g. blocks weak garbage/pothole boxes when the scene is clearly another hazard).
+5. **Multi-hazard reporting**: a photo can report several hazards at once (e.g. pothole + garbage). The result has a `hazards` list (primary first), `secondary_departments`, and every department involved gets an alert.
+
+### Current Accuracy (full pipeline, real held-out photos)
+
+| Hazard | Found | False alarms | Model version |
+| :--- | :--- | :--- | :--- |
+| Garbage | 97% | 5% | garbage v3 + unified v2b |
+| Open manhole | 7 / 7 | 0% | manhole v2 (real photos) |
+| Fire | 16 / 16 | 0% | original fire model (v2 tied, not deployed) |
+| Pothole | 80% | 1% | pothole v2 (imgsz 320) |
+| Flood / waterlogging | not yet measured fairly | — | needs street-level test photos |
+
+---
+
+## ⚖️ Severity Scoring (Dynamic)
+
+Severity (1–10) is **not fixed per hazard type**. Each hazard has a range, and the score inside the range depends on what is actually in the photo (`app/services/severity.py`):
+
+`severity = range minimum + size points + exposure points + context points (+ text points)`
+
+| Hazard | Range | Size (what makes it higher) | Exposure / context |
+| :--- | :--- | :--- | :--- |
+| Fire | 7–10 | Flame area in the image | People/vehicles nearby, smoke |
+| Open manhole | 7–10 | Large opening | People/vehicles around it |
+| Pipeline burst | 6–9 | Wide water plume | People/vehicles nearby |
+| Flooding | 4–9 | % of road under water | People wading / vehicles in water |
+| Pothole | 3–8 | Pothole area | Busy road (vehicles, pedestrians) |
+| Garbage | 3–8 | Area covered by waste | Waste next to standing water (blocks drains) |
+| Traffic congestion | 3–8 | Number of vehicles | — |
+| Traffic cones / road work | 2–3 | — | — |
+
+**Complaint text adds up to +2** (can exceed the range max, never above 10): vulnerable people (*child, school, hospital, elderly…*), injury (*accident, injured, fell…*), blocked road (*blocked, main road, junction…*).
+Example: the same pothole photo scores **5** with no text and **7** with *"deep pothole near school, a child fell yesterday"*.
+
+Each hazard stores a `severity_factors` breakdown in the AI analysis, so every score is explainable. Confirmed emergencies get a **minimum** of 9 (fire) or 8 (others), not a fixed value.
+
+## 📝 What Happens After a Complaint Is Filed
+
+There is **no minimum severity to file** — every complaint becomes a ticket. Severity only decides what happens next:
+
+| Condition | Result |
+| :--- | :--- |
+| Severity **≥ 8** or a confirmed emergency | Status **`requires_dispatch`** (urgent) |
+| Severity **< 8** | Status **`in_progress`** (normal queue) |
+| Severity **≥ 4** | **Email alert** to the assigned department (and secondary departments in multi-hazard scenes) |
+| Severity **< 4** | Ticket saved, **no email** |
+| AI confidence **< 40%** | Treated as safe — ticket saved, no alert |
+| Second model does not confirm the detection | **`needs_manual_review`** (severity capped at 7, no auto-dispatch) |
+| Same hazard already reported at the same location | Status **`duplicate`** — saved, but not re-alerted |
+
+---
+
+## 🛠 Troubleshooting
+
+* **`WinError 4551 … An Application Control policy has blocked torch_python.dll`** — Windows *Smart App Control* is blocking PyTorch, so no AI model loads. Turn it off: *Windows Security → App & browser control → Smart App Control → Off* (or run the backend in Docker).
+* **New model weights not used** — models are cached when the server starts; restart uvicorn after replacing any file in `app/models/weights/`.
+* **AVIF / HEIC uploads** — handled automatically (`app/services/image_io.py` converts them to JPG on upload).
+* **Kaggle job stuck in `QUEUED`** — push with `--accelerator NvidiaTeslaT4`; cancel stuck runs from the kernel page on kaggle.com (the CLI has no cancel command).
 
 ---
 
@@ -141,6 +241,8 @@ The database is structured with dedicated tables for each user category and audi
 | **Citizen Portal** | [`/login/citizen`](http://localhost:4000/login/citizen) | `rajesh.kumar@gmail.com` | `citizen123` | `citizens` (Ward 12) |
 
 ### Key Frontend Views
+> In single-page mode only `/` is reachable (the routes below redirect to it) — see the frontend note above to restore them.
+
 * **Main Command Center:** [http://localhost:4000](http://localhost:4000)
 * **Citizen Dashboard & New Complaint:** [`/citizen`](http://localhost:4000/citizen) | [`/citizen/new`](http://localhost:4000/citizen/new)
 * **AI Vision Scanner:** [`/ai-vision`](http://localhost:4000/ai-vision)
@@ -178,13 +280,30 @@ Grievance submission is streamlined into **two dedicated endpoints**. In both en
 * **Form Parameters:** `file` *(required photo/video)*, `latitude`, `longitude`, `ward`, `notify_me_via`.
 
 ### 3. Additional Case & VMS Endpoints
-* **Public Feed & AI Analysis:** `GET /api/v1/cases/feed/public`, `GET /api/v1/cases/{case_id}/analysis`
+* **Batch Alert Scan (2–10 images):** `POST /api/v1/cases/analyze-batch` — returns per-image hazards (incl. the multi-hazard `hazards` list) without filing tickets
+* **Public Feed & AI Analysis:** `GET /api/v1/cases/feed/public` (latest 50 complaints, used by the *Complaints & Departments* tab), `GET /api/v1/cases/{case_id}/analysis`
 * **Active Learning Override:** `PATCH /api/v1/cases/{case_id}/supervisor-override`
 * **VMS Camera Management & Snapshots:** `GET/POST /api/v1/vms`, `POST /api/v1/vms/{vms_id}/cameras`, `POST /api/v1/vms/cameras/{camera_id}/snapshot`, `POST /api/v1/vms/webhooks/{vms_id}`
 
 ---
 
 ## 🏛 Municipal Departments & Routing
+
+### AI routing departments (what the AI assigns complaints to)
+
+| Hazard | Assigned department |
+| :--- | :--- |
+| Fire / smoke | **Fire Department** |
+| Garbage / litter | **Solid Waste & Sanitation** |
+| Pothole, traffic cones | **Roads & Infrastructure** |
+| Open manhole | **Sewerage & Drainage** |
+| Street flooding | **Water Drainage** |
+| Pipeline burst | **Water Supply** |
+| Traffic congestion | **Traffic Control** |
+
+> ⚠️ The seeded departments below (from `init_departments_and_employees.py`) use older names (e.g. *Sanitation*, *Transportation*). Department email alerts match `users.department_name` against the AI routing name exactly, so create department users with the routing names above (e.g. `POST /api/v1/admin/users` with `"department_name": "Solid Waste & Sanitation"`).
+
+### Seeded departments
 
 | Department | Code | Dedicated Route | Officer-in-Charge |
 | :--- | :--- | :--- | :--- |

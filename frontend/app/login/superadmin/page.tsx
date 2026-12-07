@@ -18,27 +18,29 @@ import { useApp } from "../../../context/AppContext";
 
 export default function SuperAdminLoginPage() {
   const router = useRouter();
-  const { login, switchDemoRole } = useApp();
+  const { authenticateUser } = useApp();
 
   const [email, setEmail] = useState("superadmin@civic.gov");
   const [password, setPassword] = useState("admin123");
   const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
+    setIsSubmitting(true);
 
-    const ok = login(email, password, "super_admin");
-    if (ok) {
+    const res = await authenticateUser(email, password, "super_admin");
+    setIsSubmitting(false);
+
+    if (res.ok) {
       setSuccessMsg("Super Admin authorization verified. Redirecting to Command Center...");
-      setTimeout(() => router.push("/superadmin"), 800);
+      setTimeout(() => router.push("/superadmin"), 500);
     } else {
-      switchDemoRole("super_admin");
-      setSuccessMsg("Demo Authorization Granted. Redirecting...");
-      setTimeout(() => router.push("/superadmin"), 800);
+      setErrorMsg(res.error || "Invalid Super Admin credentials.");
     }
   };
 
@@ -125,10 +127,11 @@ export default function SuperAdminLoginPage() {
 
           <button
             type="submit"
-            className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30"
+            disabled={isSubmitting}
+            className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30"
           >
             <KeyRound className="w-4 h-4" />
-            <span>Authorize & Open Command Center</span>
+            <span>{isSubmitting ? "Authorizing..." : "Authorize & Open Command Center"}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
@@ -137,9 +140,7 @@ export default function SuperAdminLoginPage() {
           <Link href="/login" className="hover:text-white">
             ← Other Portals
           </Link>
-          <Link href="/superadmin" className="text-indigo-400 font-bold hover:underline">
-            Open Directly →
-          </Link>
+          <span className="text-[11px] text-slate-500">Super Admin Only</span>
         </div>
       </div>
     </div>

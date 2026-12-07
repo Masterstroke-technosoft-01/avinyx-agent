@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   X,
   Eye,
@@ -18,25 +19,26 @@ import {
   KeyRound
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
+import { DEPT_ADMIN_EMAIL, DEPT_TO_SLUG } from "../data/departments";
 import { UserRole, Department } from "../types";
 
 export default function AuthModal() {
+  const router = useRouter();
   const {
     isAuthModalOpen,
     setIsAuthModalOpen,
     authModalMode,
     setAuthModalMode,
-    login,
-    registerCitizen,
+    authenticateUser,
+    registerCitizenAccount,
     forgotPassword,
     resetPassword,
     departments,
-    switchDemoRole,
   } = useApp();
 
   // Role tab for login
   const [selectedRole, setSelectedRole] = useState<UserRole>("citizen");
-  const [selectedDept, setSelectedDept] = useState<Department>("Transportation");
+  const [selectedDept, setSelectedDept] = useState<Department>("Roads & Infrastructure");
 
   // Form states
   const [email, setEmail] = useState("");
@@ -60,28 +62,35 @@ export default function AuthModal() {
       setEmail("superadmin@civic.gov");
       setPassword("admin123");
     } else if (role === "dept_admin") {
-      setEmail("transport.admin@civic.gov");
-      setPassword("password123");
+      setEmail(DEPT_ADMIN_EMAIL[selectedDept] || "dept.roads@civic.gov");
+      setPassword("admin123");
     } else {
       setEmail("priya.sharma@example.com");
       setPassword("password123");
     }
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setErrorMsg(null);
-    setTimeout(() => {
-      const ok = login(email, password, selectedRole);
-      setLoading(false);
-      if (!ok) {
-        setErrorMsg("Invalid credentials. Please verify your email and password.");
-      }
-    }, 400);
+    const res = await authenticateUser(email, password, selectedRole);
+    setLoading(false);
+    if (!res.ok) {
+      setErrorMsg(res.error || "Invalid credentials. Please verify your email and password.");
+      return;
+    }
+    if (selectedRole === "super_admin") {
+      router.push("/superadmin");
+    } else if (selectedRole === "dept_admin") {
+      const assignedDept = res.user?.department || selectedDept;
+      router.push(`/department/${DEPT_TO_SLUG[assignedDept] || "roads-infrastructure"}`);
+    } else {
+      router.push("/citizen");
+    }
   };
 
-  const handleRegister = (e: React.FormEvent) => {
+  const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     if (!name || !email || !password) {
@@ -97,15 +106,14 @@ export default function AuthModal() {
       return;
     }
     setLoading(true);
-    setTimeout(() => {
-      const ok = registerCitizen(name, email, password, phone);
-      setLoading(false);
-      if (!ok) {
-        setErrorMsg("An account with this email already exists.");
-      } else {
-        setSuccessMsg("Account registered successfully! Welcome to CivicPulse.");
-      }
-    }, 400);
+    const res = await registerCitizenAccount(name, email, password, phone);
+    setLoading(false);
+    if (!res.ok) {
+      setErrorMsg(res.error || "An account with this email already exists.");
+    } else {
+      setSuccessMsg("Account registered successfully! Welcome to CivicPulse.");
+      router.push("/citizen");
+    }
   };
 
   const handleForgot = (e: React.FormEvent) => {
@@ -237,11 +245,7 @@ export default function AuthModal() {
                     onChange={(e) => {
                       const d = e.target.value as Department;
                       setSelectedDept(d);
-                      if (d === "Transportation") setEmail("transport.admin@civic.gov");
-                      else if (d === "Sanitation") setEmail("sanitation.admin@civic.gov");
-                      else if (d === "Water Supply") setEmail("water.admin@civic.gov");
-                      else if (d === "Electrical & Power") setEmail("electrical.admin@civic.gov");
-                      else if (d === "Fire Department") setEmail("fire.admin@civic.gov");
+                      setEmail(DEPT_ADMIN_EMAIL[d] || "dept.roads@civic.gov");
                     }}
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-slate-50 outline-none focus:bg-white focus:border-blue-500"
                   >
@@ -324,45 +328,6 @@ export default function AuthModal() {
                   )}
                 </button>
               </form>
-
-              {/* Demo 1-Click Credentials Box */}
-              <div className="mt-5 p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
-                  1-Click Demo Evaluation Sign-Ins:
-                </span>
-                <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      switchDemoRole("super_admin");
-                      setIsAuthModalOpen(false);
-                    }}
-                    className="p-1.5 bg-white border border-slate-200 hover:border-blue-500 rounded-lg text-slate-700 font-medium text-center"
-                  >
-                    Super Admin
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      switchDemoRole("dept_admin", "Transportation");
-                      setIsAuthModalOpen(false);
-                    }}
-                    className="p-1.5 bg-white border border-slate-200 hover:border-blue-500 rounded-lg text-slate-700 font-medium text-center truncate"
-                  >
-                    Dept Admin
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      switchDemoRole("citizen");
-                      setIsAuthModalOpen(false);
-                    }}
-                    className="p-1.5 bg-white border border-slate-200 hover:border-blue-500 rounded-lg text-slate-700 font-medium text-center"
-                  >
-                    Citizen
-                  </button>
-                </div>
-              </div>
 
               {/* Toggle to Register */}
               <div className="text-center mt-5 text-xs text-slate-500">

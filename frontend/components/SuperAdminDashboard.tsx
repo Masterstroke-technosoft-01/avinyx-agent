@@ -76,7 +76,7 @@ export default function SuperAdminDashboard() {
   const [newUserName, setNewUserName] = useState("");
   const [newUserEmail, setNewUserEmail] = useState("");
   const [newUserRole, setNewUserRole] = useState<"dept_admin" | "super_admin">("dept_admin");
-  const [newUserDept, setNewUserDept] = useState<Department>("Transportation");
+  const [newUserDept, setNewUserDept] = useState<Department>("Roads & Infrastructure");
   const [newUserPhone, setNewUserPhone] = useState("");
 
   const currentTab =

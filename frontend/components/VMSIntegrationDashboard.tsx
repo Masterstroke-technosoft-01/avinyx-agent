@@ -123,7 +123,7 @@ const INITIAL_VMS_PLATFORMS: VMSPlatformItem[] = [
         ward: "Ward 21 - Swargate / Sarasbaug",
         latitude: 18.5018,
         longitude: 73.8586,
-        department: "Transportation",
+        department: "Roads & Infrastructure",
         stream_url: "rtsp://iccc-vms.punecorporation.org:554/swargate/live",
         is_active: true,
         total_snapshots_captured: 412,
@@ -138,7 +138,7 @@ const INITIAL_VMS_PLATFORMS: VMSPlatformItem[] = [
         ward: "Ward 07 - Shivajinagar / FC Road",
         latitude: 18.5284,
         longitude: 73.8415,
-        department: "Transportation",
+        department: "Traffic Control",
         stream_url: "rtsp://iccc-vms.punecorporation.org:554/fcroad/live",
         is_active: true,
         total_snapshots_captured: 298,
@@ -169,7 +169,7 @@ const INITIAL_VMS_PLATFORMS: VMSPlatformItem[] = [
         ward: "Ward 09 - Deccan Gymkhana",
         latitude: 18.5168,
         longitude: 73.8446,
-        department: "Water Supply",
+        department: "Water Drainage",
         stream_url: "rtsp://drainage-vms.pune.gov.in:554/mutha/live",
         is_active: true,
         total_snapshots_captured: 520,
@@ -201,7 +201,7 @@ const INITIAL_VMS_PLATFORMS: VMSPlatformItem[] = [
         ward: "Ward 12 - Kothrud / Karve Road",
         latitude: 18.5074,
         longitude: 73.8077,
-        department: "Sanitation",
+        department: "Solid Waste & Sanitation",
         stream_url: "rtsp://sanitation-cctv.pune.gov.in:554/kothrud/live",
         is_active: true,
         total_snapshots_captured: 189,
@@ -232,7 +232,7 @@ const INITIAL_VMS_PLATFORMS: VMSPlatformItem[] = [
         ward: "Ward 02 - Aundh / Baner",
         latitude: 18.5590,
         longitude: 73.7868,
-        department: "Electrical & Power",
+        department: "Electrical & Traffic Signals",
         stream_url: "rtsp://power-cctv.pune.gov.in:554/aundh/live",
         is_active: true,
         total_snapshots_captured: 145,
@@ -250,7 +250,7 @@ const INITIAL_IMAGE_FEEDS: VMSImageFeedItem[] = [
     camera_external_id: "CAM-SWARGATE-01",
     vms_name: "PMC Smart City ICCC Traffic Surveillance",
     ward: "Ward 21 - Swargate / Sarasbaug",
-    department: "Transportation",
+    department: "Roads & Infrastructure",
     image_url: "https://images.unsplash.com/photo-1515162816999-a0c47dc192f7?auto=format&fit=crop&q=80&w=800",
     ai_detected_hazard: "ROAD HAZARD: Asphalt Pothole Cavity",
     ai_severity: 8,
@@ -264,9 +264,9 @@ const INITIAL_IMAGE_FEEDS: VMSImageFeedItem[] = [
     camera_external_id: "CAM-MUTHA-RIVER-02",
     vms_name: "Pune Riverfront Flood & Drainage VMS",
     ward: "Ward 09 - Deccan Gymkhana",
-    department: "Water Supply",
+    department: "Sewerage & Drainage",
     image_url: "https://images.unsplash.com/photo-1584467735871-8e85353a8413?auto=format&fit=crop&q=80&w=800",
-    ai_detected_hazard: "CRITICAL WATER HAZARD: Missing Drain Void",
+    ai_detected_hazard: "CRITICAL HAZARD: Missing Manhole Void",
     ai_severity: 9,
     ai_confidence: 0.938,
     case_id: "CAS-9102",
@@ -278,7 +278,7 @@ const INITIAL_IMAGE_FEEDS: VMSImageFeedItem[] = [
     camera_external_id: "CAM-KOTHRUD-DUMP-01",
     vms_name: "PMC Solid Waste Feeder CCTV Network",
     ward: "Ward 12 - Kothrud / Karve Road",
-    department: "Sanitation",
+    department: "Solid Waste & Sanitation",
     image_url: "https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&q=80&w=800",
     ai_detected_hazard: "SOLID WASTE: Refuse Dump Overflow",
     ai_severity: 6,
@@ -292,7 +292,7 @@ const INITIAL_IMAGE_FEEDS: VMSImageFeedItem[] = [
     camera_external_id: "CAM-AUNDH-POWER-03",
     vms_name: "MSEDCL Electrical Substation Feeds",
     ward: "Ward 02 - Aundh / Baner",
-    department: "Electrical & Power",
+    department: "Electrical & Traffic Signals",
     image_url: "https://images.unsplash.com/photo-1509114397022-ed747cca3f65?auto=format&fit=crop&q=80&w=800",
     ai_detected_hazard: "CRITICAL EMERGENCY: Dangling Live Wire",
     ai_severity: 10,
@@ -353,13 +353,14 @@ const PUNE_PMC_WARDS = [
 ];
 
 const DEPARTMENTS: Department[] = [
-  "Transportation",
-  "Water Supply",
-  "Sanitation",
-  "Electrical & Power",
-  "Public Works",
-  "Public Health",
   "Fire Department",
+  "Sewerage & Drainage",
+  "Water Supply",
+  "Water Drainage",
+  "Roads & Infrastructure",
+  "Electrical & Traffic Signals",
+  "Solid Waste & Sanitation",
+  "Traffic Control",
 ];
 
 export default function VMSIntegrationDashboard() {
@@ -398,7 +399,7 @@ export default function VMSIntegrationDashboard() {
   const [newCamExternalId, setNewCamExternalId] = useState("");
   const [newCamName, setNewCamName] = useState("");
   const [newCamWard, setNewCamWard] = useState(PUNE_PMC_WARDS[0]);
-  const [newCamDept, setNewCamDept] = useState<Department>("Transportation");
+  const [newCamDept, setNewCamDept] = useState<Department>("Roads & Infrastructure");
   const [newCamLat, setNewCamLat] = useState(18.5204);
   const [newCamLng, setNewCamLng] = useState(73.8567);
   const [newCamStream, setNewCamStream] = useState("rtsp://vms.pune.gov.in:554/cam/live");
@@ -579,44 +580,49 @@ export default function VMSIntegrationDashboard() {
       if (!resultData) {
         // High-fidelity fallback simulation
         const sampleImages: Record<Department, { url: string; hazard: string; sev: number }> = {
-          Transportation: {
+          "Fire Department": {
+            url: "https://images.unsplash.com/photo-1509114397022-ed747cca3f65?auto=format&fit=crop&q=80&w=800",
+            hazard: "EMERGENCY: Active Fire & Smoke Outbreak",
+            sev: 10,
+          },
+          "Sewerage & Drainage": {
+            url: "https://images.unsplash.com/photo-1584467735871-8e85353a8413?auto=format&fit=crop&q=80&w=800",
+            hazard: "CRITICAL HAZARD: Open Sewerage Manhole Void",
+            sev: 9,
+          },
+          "Water Supply": {
+            url: "https://images.unsplash.com/photo-1541888946425-d0fbb186f5f8?auto=format&fit=crop&q=80&w=800",
+            hazard: "CRITICAL WATER HAZARD: Pipeline Burst",
+            sev: 9,
+          },
+          "Water Drainage": {
+            url: "https://images.unsplash.com/photo-1547683905-f686c993aae5?auto=format&fit=crop&q=80&w=800",
+            hazard: "WATER DRAINAGE: Street Waterlogging & Flooding",
+            sev: 8,
+          },
+          "Roads & Infrastructure": {
             url: "https://images.unsplash.com/photo-1515162816999-a0c47dc192f7?auto=format&fit=crop&q=80&w=800",
             hazard: "ROAD HAZARD: Major Asphalt Fracture & Pothole",
             sev: 8,
           },
-          "Water Supply": {
-            url: "https://images.unsplash.com/photo-1584467735871-8e85353a8413?auto=format&fit=crop&q=80&w=800",
-            hazard: "CRITICAL HAZARD: Open Drainage Manhole Void",
-            sev: 9,
+          "Electrical & Traffic Signals": {
+            url: "https://images.unsplash.com/photo-1509114397022-ed747cca3f65?auto=format&fit=crop&q=80&w=800",
+            hazard: "CRITICAL EMERGENCY: Broken Signal / Live Cable",
+            sev: 10,
           },
-          Sanitation: {
+          "Solid Waste & Sanitation": {
             url: "https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&q=80&w=800",
             hazard: "SOLID WASTE: Illegal Commercial Garbage Dump",
             sev: 6,
           },
-          "Electrical & Power": {
-            url: "https://images.unsplash.com/photo-1509114397022-ed747cca3f65?auto=format&fit=crop&q=80&w=800",
-            hazard: "CRITICAL EMERGENCY: Dangling Live Power Cable",
-            sev: 10,
-          },
-          "Public Works": {
-            url: "https://images.unsplash.com/photo-1515162816999-a0c47dc192f7?auto=format&fit=crop&q=80&w=800",
-            hazard: "INFRASTRUCTURE: Pedestrian Pavement Collapse",
+          "Traffic Control": {
+            url: "https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&q=80&w=800",
+            hazard: "TRAFFIC ALERT: Severe Junction Congestion",
             sev: 7,
-          },
-          "Public Health": {
-            url: "https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&q=80&w=800",
-            hazard: "HEALTH HAZARD: Stagnant Water & Larvae Vector",
-            sev: 7,
-          },
-          "Fire Department": {
-            url: "https://images.unsplash.com/photo-1509114397022-ed747cca3f65?auto=format&fit=crop&q=80&w=800",
-            hazard: "EMERGENCY: Combustible Rubbish Ignition Risk",
-            sev: 9,
           },
         };
 
-        const match = sampleImages[cam.department] || sampleImages["Transportation"];
+        const match = sampleImages[cam.department] || sampleImages["Roads & Infrastructure"];
         const caseId = `CAS-CCTV-${Math.floor(1000 + Math.random() * 9000)}`;
 
         resultData = {

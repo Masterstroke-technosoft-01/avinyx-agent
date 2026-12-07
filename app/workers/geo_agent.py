@@ -6,7 +6,7 @@ import time
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - GEO_AGENT - %(message)s")
 
-RABBITMQ_URL = "amqp://civic_queue:queue_pass@localhost:5672/"
+RABBITMQ_URL = "amqp://civic_queue:queue_pass@localhost:5672/?heartbeat=0"
 API_WEBHOOK = "http://127.0.0.1:8000/api/v1/agent-tasks"
 
 # Simulated memory for duplicate detection (In production, this would query Postgres or Redis)
@@ -67,19 +67,22 @@ def process_geo_task(ch, method, properties, body):
 
 def start_worker():
     logging.info("Starting Geo-Analytics Agent...")
-    try:
-        parameters = pika.URLParameters(RABBITMQ_URL)
-        connection = pika.BlockingConnection(parameters)
-        channel = connection.channel()
-        
-        channel.queue_declare(queue="geo_queue", durable=True)
-        channel.basic_qos(prefetch_count=1)
-        channel.basic_consume(queue="geo_queue", on_message_callback=process_geo_task)
-        
-        logging.info("Waiting for spatial tasks in 'geo_queue'. To exit press CTRL+C")
-        channel.start_consuming()
-    except Exception as e:
-        logging.error(f"Agent crashed: {e}")
+    while True:
+        try:
+            parameters = pika.URLParameters(RABBITMQ_URL)
+            parameters.heartbeat = 0
+            connection = pika.BlockingConnection(parameters)
+            channel = connection.channel()
+            
+            channel.queue_declare(queue="geo_queue", durable=True)
+            channel.basic_qos(prefetch_count=1)
+            channel.basic_consume(queue="geo_queue", on_message_callback=process_geo_task)
+            
+            logging.info("Waiting for spatial tasks in 'geo_queue'. To exit press CTRL+C")
+            channel.start_consuming()
+        except Exception as e:
+            logging.error(f"Geo Agent disconnected: {e}. Reconnecting in 5 seconds...")
+            time.sleep(5)
 
 if __name__ == "__main__":
     start_worker()
