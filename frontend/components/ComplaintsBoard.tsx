@@ -2,6 +2,12 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Building2, RefreshCw, Search, Inbox, MapPin, Clock, AlertTriangle, ImageIcon } from "lucide-react";
+import {
+  CASE_SYNCED_EVENT,
+  canUseLocalhostFallback,
+  loadCachedPublicFeed,
+  saveCachedPublicFeed,
+} from "../lib/offlineQueue";
 
 type Attachment = { id: string; file_url: string; media_type: string };
 type CaseRow = {
@@ -69,17 +75,31 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
     setLoading(true);
     setError(null);
     try {
-      let res: Response;
+      let res: Response | null = null;
       try {
-        res = await fetch("/api/backend/cases/feed/public", { cache: "no-store" });
+        const r = await fetch("/api/backend/cases/feed/public", { cache: "no-store" });
+        if (r.ok || r.status < 500) res = r;
       } catch {
+        // Proxy unreachable
+      }
+      if (!res && canUseLocalhostFallback()) {
         res = await fetch("http://localhost:8000/api/v1/cases/feed/public", { cache: "no-store" });
       }
+      if (!res) throw new Error("Backend server is unreachable.");
       if (!res.ok) throw new Error(`Server error (${res.status})`);
-      setCases(await res.json());
+      const rows = await res.json();
+      setCases(rows);
       setUpdatedAt(new Date());
+      saveCachedPublicFeed(rows);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load complaints. Is the backend running?");
+      const cached = loadCachedPublicFeed<CaseRow>();
+      if (cached && cached.rows.length > 0) {
+        setCases(cached.rows);
+        setUpdatedAt(new Date(cached.updatedAt));
+        setError(null);
+      } else {
+        setError(e instanceof Error ? e.message : "Could not load complaints. Is the backend running?");
+      }
     } finally {
       setLoading(false);
     }
@@ -88,9 +108,21 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
   // Load when the tab becomes visible, then refresh every 20 s while it stays open
   useEffect(() => {
     if (!active) return;
-    load();
-    const t = setInterval(load, 20000);
-    return () => clearInterval(t);
+    const init = setTimeout(() => {
+      void load();
+    }, 0);
+    const t = setInterval(() => {
+      void load();
+    }, 20000);
+    const onSynced = () => {
+      void load();
+    };
+    window.addEventListener(CASE_SYNCED_EVENT, onSynced);
+    return () => {
+      clearTimeout(init);
+      clearInterval(t);
+      window.removeEventListener(CASE_SYNCED_EVENT, onSynced);
+    };
   }, [active, load]);
 
   const byDept = useMemo(() => {

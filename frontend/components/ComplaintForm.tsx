@@ -15,6 +15,12 @@ import {
   Loader2,
 } from "lucide-react";
 import { PUNE_PMC_WARDS } from "../data/wards";
+import {
+  BackendOfflineError,
+  QueuedComplaint,
+  enqueueOfflineComplaint,
+  submitCaseFormData,
+} from "../lib/offlineQueue";
 
 type CaseResult = {
   id: string;
@@ -59,6 +65,7 @@ export default function ComplaintForm() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CaseResult | null>(null);
+  const [queuedResult, setQueuedResult] = useState<QueuedComplaint | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const handleUseGPS = () => {
@@ -99,6 +106,7 @@ export default function ComplaintForm() {
     setFile(null);
     setError(null);
     setResult(null);
+    setQueuedResult(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -129,23 +137,76 @@ export default function ComplaintForm() {
 
     setSubmitting(true);
     try {
-      let res: Response;
-      try {
-        res = await fetch("/api/backend/cases", { method: "POST", body: fd });
-      } catch {
-        res = await fetch("http://localhost:8000/api/v1/cases", { method: "POST", body: fd });
-      }
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(typeof body?.detail === "string" ? body.detail : `Server error (${res.status})`);
-      }
-      setResult(await res.json());
+      const created = await submitCaseFormData<CaseResult>("/cases", fd);
+      setResult(created);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not submit the complaint. Is the backend running?");
+      if (err instanceof BackendOfflineError) {
+        const queued = await enqueueOfflineComplaint({
+          kind: "complaint",
+          title: title.trim(),
+          description: fullDescription,
+          ward: ward || undefined,
+          latitude: latitude || undefined,
+          longitude: longitude || undefined,
+          file: file || undefined,
+          fileName: file?.name,
+          fileType: file?.type,
+        });
+        setQueuedResult(queued);
+      } else {
+        setError(err instanceof Error ? err.message : "Could not submit the complaint.");
+      }
     } finally {
       setSubmitting(false);
     }
   };
+
+  // ---------------- Queued confirmation view ----------------
+  if (queuedResult) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-lg p-6 shadow-2xs max-w-3xl mx-auto">
+        <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
+          <CheckCircle2 className="w-8 h-8 text-emerald-600 shrink-0" />
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">Complaint registered</h2>
+            <p className="text-xs text-slate-600">
+              Reference <span className="font-mono font-semibold">#{queuedResult.id.slice(-8)}</span> has been saved and
+              queued for AI triage processing.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-5 text-xs">
+          <div className="border border-slate-200 rounded p-3">
+            <div className="text-[11px] uppercase tracking-wide text-slate-500 font-mono">Title</div>
+            <div className="text-sm font-semibold text-slate-900 mt-1">{queuedResult.title}</div>
+          </div>
+          <div className="border border-slate-200 rounded p-3">
+            <div className="text-[11px] uppercase tracking-wide text-slate-500 font-mono">Location</div>
+            <div className="text-sm text-slate-900 mt-1">{queuedResult.ward || "—"}</div>
+            {queuedResult.latitude && queuedResult.longitude && (
+              <div className="text-[11px] font-mono text-slate-500">
+                {queuedResult.latitude}, {queuedResult.longitude}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between text-xs text-slate-500">
+          <span>
+            Status: <span className="font-semibold text-slate-700">Pending</span>
+          </span>
+          <button
+            onClick={reset}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded"
+          >
+            <RefreshCw className="w-4 h-4" />
+            File another complaint
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // ---------------- Success view ----------------
   if (result) {
