@@ -21,3 +21,5 @@ alembic.ini
 *.zip
 *.backup*.pt
 /app/models/weights/backup_pre_kaggle/
+
+/data/cctv_flood_baseline.json*

@@ -6,6 +6,7 @@ from app.services.agents.base import BaseHazardAgent, HazardEvaluation
 
 _waterlogging_model = None
 _waterlogging_v2_model = None
+_waterlogging_v6_model = None
 
 # Waterlogging classifier gates (tuned on datasets/hazard_realworld_test)
 WL_STRONG_CONF = 0.90     # v1 flooding prob for the strong tier
@@ -48,10 +49,33 @@ def get_waterlogging_v2_model():
     return _waterlogging_v2_model if _waterlogging_v2_model else None
 
 
+def get_waterlogging_v6_model():
+    """CCTV flood confirmation (scripts/build_waterlogging_v6.py): few false floods on unseen street cameras."""
+    global _waterlogging_v6_model
+    if _waterlogging_v6_model is None:
+        _waterlogging_v6_model = _load_weight("waterlogging_v6_best.pt")
+    return _waterlogging_v6_model if _waterlogging_v6_model else None
+
+
 def _flood_prob(model, img) -> float:
     r = model(img, verbose=False)[0]
     idx = next(i for i, n in r.names.items() if n == "flooding")
     return float(r.probs.data[idx])
+
+
+def _is_street_flood(img, context: Dict[str, Any]) -> bool:
+    """Flood classifiers agree the street is under water (same evidence as the strong waterlogging tier)."""
+    try:
+        v1 = get_waterlogging_model()
+        if v1 is None or _flood_prob(v1, img) < WL_STRONG_CONF:
+            return False
+        u_wl = float(((context.get("unified_prediction") or {}).get("probs") or {}).get("waterlogging", 0.0))
+        if u_wl >= WL_UNIFIED_SUPPORT:
+            return True
+        v2 = get_waterlogging_v2_model()
+        return v2 is not None and _flood_prob(v2, img) >= WL_V2_VERIFY
+    except Exception:
+        return False
 
 
 _water_seg_model = None
@@ -156,7 +180,10 @@ class WaterDrainageAgent(BaseHazardAgent):
                         is_border_washout = (x_max >= w - 3 and right_flank_mist > 0.50) or (x_min <= 2 and left_flank_mist > 0.50)
                         bot_plume_mist = np.mean(mist_mask[int(h * 0.75):, x_min:x_max])
 
-                        if lap_var > 1400 and bot_plume_mist < 0.45 and not is_border_washout:
+                        # The plume check only sees bright, colourless columns: buildings, sky and reflections in a
+                        # flooded street match it too. A confirmed street flood is waterlogging, not a burst.
+                        if (lap_var > 1400 and bot_plume_mist < 0.45 and not is_border_washout
+                                and not _is_street_flood(img, context)):
                             tags.add("pipeline_burst")
                             tags.add("water_geyser_hazard")
                             tags.add("street_flooding")

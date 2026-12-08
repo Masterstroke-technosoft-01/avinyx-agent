@@ -37,6 +37,11 @@ def get_unified_civic_model():
             _unified_civic_model = False
     return _unified_civic_model if _unified_civic_model else None
 
+# CCTV only: both street-trained flood classifiers must agree before flooding is reported without the other models
+CCTV_FLOOD_V5_CONF = 0.75
+CCTV_FLOOD_V6_CONF = 0.90
+
+
 class CivicHazardOrchestrator:
     """
     Central AI Multi-Agent Orchestrator for Civic Infrastructure.
@@ -203,13 +208,60 @@ class CivicHazardOrchestrator:
             "unified_prediction": unified_pred
         }
 
-    def analyze_media(self, path: str, text: str = "", source: str = "citizen") -> Dict[str, Any]:
+    def analyze_media(self, path: str, text: str = "", source: str = "citizen",
+                      camera_id: Optional[str] = None) -> Dict[str, Any]:
         """Single entry point: images go straight to the agents, videos are analysed frame by frame.
         source="cctv" applies the stricter CCTV evidence rules (citizen uploads are unaffected)."""
         from app.services.image_io import VIDEO_EXTS
         if path and os.path.splitext(path)[1].lower() in VIDEO_EXTS:
-            return self.analyze_video(path, text, source=source)
-        return self.dispatch_and_orchestrate(path, text, source=source)
+            return self.analyze_video(path, text, source=source, camera_id=camera_id)
+        return self.dispatch_and_orchestrate(path, text, source=source, camera_id=camera_id)
+
+    @staticmethod
+    def _add_cctv_flood(hazards: List[HazardEvaluation], context: Dict[str, Any], camera_id: Optional[str]) -> None:
+        """
+        CCTV frames: flooding confirmed by the v5 classifier (in waterlogging_v2_best.pt) AND v6 together. The main
+        waterlogging classifier and the unified model miss most CCTV floods, so they must not gate this.
+        The score must also be unusual for this camera (cctv_flood_baseline): some dry views always look flooded.
+        """
+        if not camera_id:
+            return
+        try:
+            from app.services import cctv_flood_baseline as baseline
+            from app.services.agents.water_drainage_agent import (
+                get_waterlogging_v2_model, get_waterlogging_v6_model, _flood_prob)
+            v5, v6 = get_waterlogging_v2_model(), get_waterlogging_v6_model()
+            if v5 is None or v6 is None:
+                return
+            p5 = _flood_prob(v5, context["img"])
+            if p5 < CCTV_FLOOD_V5_CONF and not baseline.is_learning(camera_id):
+                return
+            p6 = _flood_prob(v6, context["img"])
+            usual = baseline.check(camera_id, min(p5, p6))
+        except Exception as ex:
+            logger.error(f"CCTV flood check failed: {ex}")
+            return
+        if p5 < CCTV_FLOOD_V5_CONF or p6 < CCTV_FLOOD_V6_CONF:
+            return
+        if not usual["unusual"]:
+            logger.info(f"CCTV flood ignored for camera {camera_id}: {usual}")
+            return
+        context["cctv_flood_confirmed"] = True
+        if not any(h.intent == "water_drainage_issue" for h in hazards):
+            conf = min(p5, p6)
+            hazards.append(HazardEvaluation(
+                agent_id="water_drainage_agent",
+                detected=True,
+                intent="water_drainage_issue",
+                department="Water Drainage",
+                severity=7,
+                confidence=round(conf, 2),
+                tags=["street_flooding", "waterlogging_risk", "deep_learning_verified_flooding", "cctv_flood_confirmed"],
+                description=f"Two CCTV flood classifiers agree on street flooding ({conf:.1%} confidence).",
+                is_emergency=False,
+                details={"cctv_flood_v5": round(p5, 3), "cctv_flood_v6": round(p6, 3),
+                         "camera_usual_score": round(usual["usual"], 3)}
+            ))
 
     @staticmethod
     def _apply_cctv_policy(hazards: List[HazardEvaluation], context: Dict[str, Any]) -> List[HazardEvaluation]:
@@ -229,7 +281,9 @@ class CivicHazardOrchestrator:
             boxes = [float(b.get("confidence", 0) or 0) for b in d.get("boxes", []) if isinstance(b, dict)]
             best_box = max(boxes) if boxes else 0.0
             reason = None
-            if unified_only and (is_ir or float(h.confidence) < 0.85):
+            if h.intent == "water_drainage_issue" and context.get("cctv_flood_confirmed"):
+                pass  # both CCTV flood classifiers agree (also valid at night / infrared)
+            elif unified_only and (is_ir or float(h.confidence) < 0.85):
                 reason = "classifier-only on infrared/low-confidence CCTV frame"
             elif h.intent == "sanitation_waste_overflow":
                 det_box = max([float(b.get("confidence", 0) or 0) for b in d.get("boxes", [])
@@ -254,7 +308,7 @@ class CivicHazardOrchestrator:
         return kept
 
     def analyze_video(self, video_path: str, text: str = "", n_frames: int = 5, min_agree: int = 3,
-                      source: str = "citizen") -> Dict[str, Any]:
+                      source: str = "citizen", camera_id: Optional[str] = None) -> Dict[str, Any]:
         """
         Sample `n_frames` frames spread across the video (10%..90%), run the full multi-agent pipeline on each,
         and require `min_agree` frames to agree on the same hazard before auto-alerting.
@@ -265,7 +319,7 @@ class CivicHazardOrchestrator:
 
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
-            return self.dispatch_and_orchestrate(video_path, text, source=source)  # -> standard "corrupt file" result
+            return self.dispatch_and_orchestrate(video_path, text, source=source, camera_id=camera_id)  # -> standard "corrupt file" result
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
 
@@ -290,14 +344,14 @@ class CivicHazardOrchestrator:
                 frames = allf[step // 2::step][:n_frames]
         cap.release()
         if not frames:
-            return self.dispatch_and_orchestrate(video_path, text, source=source)
+            return self.dispatch_and_orchestrate(video_path, text, source=source, camera_id=camera_id)
 
         results: List[Dict[str, Any]] = []
         with tempfile.TemporaryDirectory(prefix="civic_video_") as tmp:
             for i, fr in enumerate(frames):
                 fp = os.path.join(tmp, f"frame_{i}.jpg")
                 cv2.imwrite(fp, fr)
-                results.append(self.dispatch_and_orchestrate(fp, text, source=source))
+                results.append(self.dispatch_and_orchestrate(fp, text, source=source, camera_id=camera_id))
 
         def frame_intents(r: Dict[str, Any]) -> set:
             its = {h.get("intent") for h in (r.get("hazards") or [])} | {r.get("intent")}
@@ -344,7 +398,8 @@ class CivicHazardOrchestrator:
         out["video_analysis"] = summary
         return out
 
-    def dispatch_and_orchestrate(self, image_path: str, text: str = "", source: str = "citizen") -> Dict[str, Any]:
+    def dispatch_and_orchestrate(self, image_path: str, text: str = "", source: str = "citizen",
+                                 camera_id: Optional[str] = None) -> Dict[str, Any]:
         """
         Orchestrates multi-agent analysis:
         1. Context Extraction
@@ -575,6 +630,9 @@ class CivicHazardOrchestrator:
                     if h.is_emergency or _is_strong_sanitation(h) or h.agent_id == "traffic_congestion_agent" or _is_verified_pothole(h)
                     or "dual_model_verified_flooding" in h.tags
                 ]
+
+        if source == "cctv":
+            self._add_cctv_flood(confirmed_hazards, context, camera_id)
 
         # Combine object tags from YOLO
         combined_tags = set()

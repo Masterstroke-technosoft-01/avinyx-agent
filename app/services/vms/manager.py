@@ -164,7 +164,8 @@ async def execute_camera_snapshot_and_ai_triage(
     try:
         from app.services.orchestrator import orchestrator
         if image_path and os.path.exists(image_path):
-            ai_result = orchestrator.analyze_media(image_path, f"{camera.name} {camera.ward}", source="cctv")
+            ai_result = orchestrator.analyze_media(image_path, f"{camera.name} {camera.ward}", source="cctv",
+                                                   camera_id=f"{platform.id}:{camera.camera_external_id or camera.id}")
 
         if ai_result:
             detected_hazard = ai_result.get("intent", "no_civic_hazard_detected")
