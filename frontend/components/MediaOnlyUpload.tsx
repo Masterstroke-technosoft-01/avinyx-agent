@@ -27,6 +27,12 @@ import { CivicCase, Department, CasePriority } from "../types";
 import { PUNE_PMC_WARDS } from "../data/wards";
 import CameraCapture from "./CameraCapture";
 import SLABadge, { PriorityBadge, StatusBadge } from "./SLABadge";
+import {
+  BackendOfflineError,
+  canUseLocalhostFallback,
+  enqueueOfflineComplaint,
+  submitCaseFormData,
+} from "../lib/offlineQueue";
 
 // Curated Pune Municipal Corporation Presets for 1-click test evaluations
 const PRESET_HAZARD_SNAPSHOTS = [
@@ -318,10 +324,10 @@ export default function MediaOnlyUpload() {
         const res = await fetch("/api/backend/cases/analyze-batch", { method: "POST", body: formData });
         if (res.ok) data = await res.json();
       } catch {
-        // Fallback to direct localhost:8000
+        // Proxy unreachable
       }
 
-      if (!data) {
+      if (!data && canUseLocalhostFallback()) {
         const directRes = await fetch("http://localhost:8000/api/v1/cases/analyze-batch", {
           method: "POST",
           body: formData,
@@ -330,6 +336,9 @@ export default function MediaOnlyUpload() {
           throw new Error(`Batch scan failed (${directRes.status})`);
         }
         data = await directRes.json();
+      }
+      if (!data) {
+        throw new Error("Could not reach backend batch alert endpoint (/api/v1/cases/analyze-batch).");
       }
 
       clearTimeout(timer1);
@@ -365,15 +374,23 @@ export default function MediaOnlyUpload() {
 
       let backendData: any = null;
       try {
-        const res = await fetch("/api/backend/cases/media-only", { method: "POST", body: formData });
-        if (res.ok) backendData = await res.json();
-      } catch {}
-      if (!backendData) {
-        const directRes = await fetch("http://localhost:8000/api/v1/cases/media-only", {
-          method: "POST",
-          body: formData,
-        });
-        if (directRes.ok) backendData = await directRes.json();
+        backendData = await submitCaseFormData("/cases/media-only", formData);
+      } catch (err) {
+        if (err instanceof BackendOfflineError) {
+          const queued = await enqueueOfflineComplaint({
+            kind: "media-only",
+            ward: selectedWard || undefined,
+            latitude: latitude ? String(latitude) : undefined,
+            longitude: longitude ? String(longitude) : undefined,
+            notify_me_via: notifyPreference,
+            file,
+            fileName: file.name,
+            fileType: file.type,
+          });
+          setFiledBatchCases((prev) => ({ ...prev, [index]: queued.id }));
+          addToast("Case Queued", `Saved ${file.name} for processing (${queued.id})`, "info");
+          return;
+        }
       }
 
       if (backendData) {
@@ -426,34 +443,24 @@ export default function MediaOnlyUpload() {
       if (longitude) formData.append("longitude", String(longitude));
       formData.append("notify_me_via", notifyPreference);
 
-      let response: Response | null = null;
       let backendData: any = null;
 
-      // 1. Try Next.js proxied route to FastAPI
       try {
-        response = await fetch("/api/backend/cases/media-only", {
-          method: "POST",
-          body: formData,
-        });
-        if (response.ok) {
-          backendData = await response.json();
-        }
-      } catch {
-        // Proxy not reachable, will attempt direct connection or simulation
-      }
-
-      // 2. Fallback to direct localhost:8000 if proxy failed
-      if (!backendData) {
-        try {
-          const directRes = await fetch("http://localhost:8000/api/v1/cases/media-only", {
-            method: "POST",
-            body: formData,
+        backendData = await submitCaseFormData("/cases/media-only", formData);
+      } catch (err) {
+        if (err instanceof BackendOfflineError) {
+          await enqueueOfflineComplaint({
+            kind: "media-only",
+            ward: selectedWard || undefined,
+            latitude: latitude ? String(latitude) : undefined,
+            longitude: longitude ? String(longitude) : undefined,
+            notify_me_via: notifyPreference,
+            file: selectedFile,
+            fileName: selectedFile.name,
+            fileType: selectedFile.type,
           });
-          if (directRes.ok) {
-            backendData = await directRes.json();
-          }
-        } catch {
-          // Direct connection not reachable; local simulation fallback will trigger
+        } else {
+          throw err;
         }
       }
 
@@ -604,7 +611,7 @@ export default function MediaOnlyUpload() {
           priority: priority,
           createdAt: now.toISOString(),
           dueDate: new Date(now.getTime() + (priority === "Emergency" ? 24 : 72) * 60 * 60 * 1000).toISOString(),
-          images: [previewUrl || "https://images.unsplash.com/photo-1515162816999-a0c47dc192f7?auto=format&fit=crop&q=80&w=800"],
+          images: [previewUrl || ""],
           remarks: [
             {
               id: `rem-${Date.now()}`,
