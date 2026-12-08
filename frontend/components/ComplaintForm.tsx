@@ -6,6 +6,7 @@ import {
   MapPin,
   Navigation,
   Camera,
+  Upload,
   X,
   Send,
   CheckCircle2,
@@ -15,6 +16,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { PUNE_PMC_WARDS } from "../data/wards";
+import CameraCapture from "./CameraCapture";
 
 type CaseResult = {
   id: string;
@@ -248,14 +250,26 @@ export default function ComplaintForm() {
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => fileInput.current?.click()}
-              className="w-full text-xs font-medium text-slate-700 border border-dashed border-slate-300 hover:border-blue-400 hover:bg-blue-50/50 py-3 rounded flex items-center justify-center gap-1.5"
-            >
-              <Camera className="w-4 h-4" />
-              Attach evidence (AI Vision will also analyse it)
-            </button>
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <CameraCapture
+                  onCapture={setFile}
+                  className="w-full text-xs font-medium text-blue-700 border border-blue-200 bg-blue-50/70 hover:bg-blue-100/70 py-3 rounded flex items-center justify-center gap-1.5"
+                >
+                  <Camera className="w-4 h-4" />
+                  Take photo
+                </CameraCapture>
+                <button
+                  type="button"
+                  onClick={() => fileInput.current?.click()}
+                  className="w-full text-xs font-medium text-slate-700 border border-dashed border-slate-300 hover:border-blue-400 hover:bg-blue-50/50 py-3 rounded flex items-center justify-center gap-1.5"
+                >
+                  <Upload className="w-4 h-4" />
+                  Attach a file
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1">AI Vision will also analyse it.</p>
+            </>
           )}
           <input
             ref={fileInput}

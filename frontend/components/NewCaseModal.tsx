@@ -26,6 +26,7 @@ import {
 import { useApp } from "../context/AppContext";
 import { Department, CasePriority } from "../types";
 import { PUNE_PMC_WARDS, PUNE_DEFAULT_LOCATION } from "../data/wards";
+import CameraCapture from "./CameraCapture";
 import CivicGISMap from "./CivicGISMap";
 
 const WARDS = PUNE_PMC_WARDS;
@@ -483,6 +484,16 @@ export default function NewCaseModal() {
                     className="mt-3 text-xs file:mr-2 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-600 file:text-white cursor-pointer"
                   />
                 </div>
+                <CameraCapture
+                  onCapture={(photo) => {
+                    setSelectedFile(photo);
+                    setImages([URL.createObjectURL(photo)]);
+                  }}
+                  className="mt-2 w-full py-2.5 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold flex items-center justify-center gap-2 transition"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>Take Photo with Camera</span>
+                </CameraCapture>
               </div>
 
               <div>

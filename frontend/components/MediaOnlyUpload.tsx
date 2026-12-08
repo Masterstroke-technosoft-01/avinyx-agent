@@ -25,6 +25,7 @@ import {
 import { useApp } from "../context/AppContext";
 import { CivicCase, Department, CasePriority } from "../types";
 import { PUNE_PMC_WARDS } from "../data/wards";
+import CameraCapture from "./CameraCapture";
 import SLABadge, { PriorityBadge, StatusBadge } from "./SLABadge";
 
 // Curated Pune Municipal Corporation Presets for 1-click test evaluations
@@ -823,6 +824,18 @@ export default function MediaOnlyUpload() {
                   </button>
                 </div>
               </div>
+            )}
+
+            {!isScanning && batchFiles.length < 10 && (
+              <CameraCapture
+                onCapture={(photo) => handleFilesSelected([photo])}
+                className="mt-3 w-full py-2.5 rounded-md border border-blue-200 bg-blue-50/70 hover:bg-blue-100/70 text-blue-700 text-xs font-semibold flex items-center justify-center gap-2 transition"
+              >
+                <Camera className="w-4 h-4" />
+                <span>
+                  {batchFiles.length > 0 ? "Add Photo from Camera" : previewUrl ? "Take a Different Photo" : "Take Photo with Camera"}
+                </span>
+              </CameraCapture>
             )}
 
             {errorMessage && (
