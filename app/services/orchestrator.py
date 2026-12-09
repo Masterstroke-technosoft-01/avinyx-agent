@@ -143,6 +143,7 @@ class CivicHazardOrchestrator:
         cone_contours, _ = cv2.findContours(cone_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
         traffic_cones = 0
+        traffic_cone_boxes = []
         for c in cone_contours:
             area = cv2.contourArea(c)
             if 400 <= area <= 45000:
@@ -162,6 +163,7 @@ class CivicHazardOrchestrator:
                     white_count = np.count_nonzero(roi_white)
                     if taper >= 1.25 and white_count >= max(30, int(w_c * h_c * 0.06)):
                         traffic_cones += 1
+                        traffic_cone_boxes.append([round(x_c / w, 4), round(y_c / h, 4), round((x_c + w_c) / w, 4), round((y_c + h_c) / h, 4)])
 
         # Unified 6-class civic hazard inference (fire, garbage, manhole, normal, pothole, waterlogging)
         unified_pred = None
@@ -196,6 +198,7 @@ class CivicHazardOrchestrator:
             "mean_brightness": mean_brightness,
             "mlca_stats": mlca_stats,
             "traffic_cones_detected": traffic_cones,
+            "traffic_cone_boxes": traffic_cone_boxes,
             "yolo_objects": yolo_objects,
             "segmentation_polygons": segmentation_polygons,
             "safe_object_mask": safe_object_mask,
@@ -457,7 +460,8 @@ class CivicHazardOrchestrator:
         if u_pred and u_pred["confidence"] >= 0.92:
             u_cls_fast = u_pred["top_class"]
             if u_cls_fast == "fire":
-                agents_to_run = [a for a in self.agents if a.agent_id == "fire_emergency_agent"]
+                # Sanitation stays: a confident fire is very often a burning garbage pile, and both must be reported.
+                agents_to_run = [a for a in self.agents if a.agent_id in ("fire_emergency_agent", "sanitation_agent")]
             elif u_cls_fast == "normal":
                 # Keep sanitation, traffic and the (cheap) pothole classifier; skip heavy fire/water specialists.
                 # road_safety stays so distant / mixed-scene potholes still get reported.
@@ -617,16 +621,23 @@ class CivicHazardOrchestrator:
                     from app.services.agents.water_drainage_agent import get_manhole_model
                     mh_model = get_manhole_model()
                     mh_confirmed_box = False
+                    mh_boxes = []
                     if mh_model is None:
                         mh_confirmed_box = True
                     else:
                         try:
                             mh_r = mh_model(context["img"], conf=0.28, verbose=False)
                             if mh_r and mh_r[0].boxes and len(mh_r[0].boxes) > 0:
-                                mh_confirmed_box = any(
-                                    int(b.cls[0]) == 1 and float(b.conf[0]) >= 0.28
-                                    for b in mh_r[0].boxes
-                                )
+                                for b in mh_r[0].boxes:
+                                    if int(b.cls[0]) == 1 and float(b.conf[0]) >= 0.28:
+                                        mh_boxes.append({
+                                            "label": "Open Manhole",
+                                            "confidence": round(float(b.conf[0]), 2),
+                                            "bbox": [round(float(v), 4) for v in b.xyxyn[0].tolist()],
+                                            "color": "#dc2626",
+                                            "department": "Sewerage & Drainage",
+                                        })
+                                mh_confirmed_box = bool(mh_boxes)
                         except Exception:
                             mh_confirmed_box = False
                     if mh_confirmed_box:
@@ -640,7 +651,7 @@ class CivicHazardOrchestrator:
                             tags=["open_manhole_hazard", "pedestrian_fall_risk"],
                             description=f"Unified Deep Learning Vision detected uncovered / open manhole hazard ({u_conf:.1%} confidence).",
                             is_emergency=True,
-                            details={"unified_manhole_confidence": round(u_conf, 3)}
+                            details={"unified_manhole_confidence": round(u_conf, 3), "boxes": mh_boxes}
                         ))
 
             # 4. If unified model strongly classifies Normal / Safe Road (>= 88%),
@@ -731,7 +742,17 @@ class CivicHazardOrchestrator:
         # When an active fire outbreak is confirmed, it supersedes subordinate street clutter
         has_active_fire = any(h.agent_id == "fire_emergency_agent" and "active_fire_outbreak" in h.tags for h in confirmed_hazards)
         if has_active_fire:
-            confirmed_hazards = [h for h in confirmed_hazards if h.agent_id == "fire_emergency_agent" or h.is_emergency]
+            # ...except waste the garbage detector actually boxed (burning garbage piles are the most common
+            # street fire and need Sanitation as well as the Fire Department). Colour-only clutter is still
+            # dropped, since saturated orange flames can mimic plastic litter to that heuristic.
+            def _is_detector_backed_waste(h: HazardEvaluation) -> bool:
+                return h.agent_id == "sanitation_agent" and any(
+                    b.get("label") == "Garbage / Waste" for b in h.details.get("boxes", [])
+                )
+            confirmed_hazards = [
+                h for h in confirmed_hazards
+                if h.agent_id == "fire_emergency_agent" or h.is_emergency or _is_detector_backed_waste(h)
+            ]
 
         # When substantial garbage clutter is confirmed, suppress classifier-only pothole false positives
         # (rough/colorful garbage piles mimic road fracture textures to whole-image pothole classifiers)

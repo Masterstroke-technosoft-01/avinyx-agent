@@ -43,6 +43,38 @@ def haversine(lat1, lon1, lat2, lon2):
     c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
     return R * c
 
+
+MAX_UPLOAD_BYTES = 9 * 1024 * 1024  # 9 MB; the frontend enforces the same limit
+ANALYSIS_FAILED_DETAIL = "Not able to analyze the image. Please try again."
+
+
+def _save_upload_with_limit(upload: UploadFile, dest: str) -> None:
+    """Stream an upload to disk, rejecting it (and removing the partial file) once it passes 9 MB."""
+    size = 0
+    try:
+        with open(dest, "wb") as out:
+            while True:
+                chunk = upload.file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"\"{upload.filename}\" is larger than 9 MB. Files must be 9 MB or smaller.",
+                    )
+                out.write(chunk)
+    except HTTPException:
+        try:
+            os.remove(dest)
+        except OSError:
+            pass
+        raise
+
+
+def _is_unreadable_media(vision_res: Optional[Dict[str, Any]]) -> bool:
+    return bool(vision_res) and "missing_or_corrupt_file" in (vision_res.get("tags") or [])
+
 def _derive_media_only_summary(
     vision_res: Dict[str, Any],
     default_title: str,
@@ -70,7 +102,15 @@ def _derive_media_only_summary(
     title = default_title
     description = default_description
 
-    if is_compound_waste_water:
+    has_fire = "active_fire_outbreak" in v_tags or "burning_waste" in v_tags
+
+    if has_fire and has_garbage:
+        title = "CRITICAL EMERGENCY: Garbage Fire / Burning Waste Pile"
+        description = (
+            "Autonomous Multi-Agent Orchestrator detected an active fire burning a solid waste pile. "
+            f"Fire Department dispatched; Solid Waste & Sanitation notified for clearance. {v_desc}"
+        )
+    elif is_compound_waste_water:
         title = "MULTI-HAZARD CIVIC ALERT: Street Waterlogging & Overflowing Solid Waste"
         description = f"Autonomous Multi-Agent Orchestrator detected compound municipal hazard: {v_desc}"
     elif vision_res.get("multi_hazard"):
@@ -187,8 +227,7 @@ def _process_and_create_case(
     if file and hasattr(file, "file") and file.filename:
         content_type = getattr(file, "content_type", "") or ""
         file_location = f"{UPLOAD_DIR}/{case_id}_{file.filename}"
-        with open(file_location, "wb+") as file_object:
-            shutil.copyfileobj(file.file, file_object)
+        _save_upload_with_limit(file, file_location)
         # AVIF/HEIC etc. can't be read by OpenCV -> convert to JPEG so the AI vision pipeline sees the image
         from app.services.image_io import normalize_uploaded_image
         file_location = normalize_uploaded_image(file_location)
@@ -203,6 +242,13 @@ def _process_and_create_case(
         )
         # Multi-agent hazard analysis; videos are analysed frame by frame (5 frames, 3 must agree)
         vision_res = orchestrator.analyze_media(file_location, f"{title} {description}")
+        # An unreadable file must not be registered as a "verified safe" case
+        if _is_unreadable_media(vision_res):
+            try:
+                os.remove(file_location)
+            except OSError:
+                pass
+            raise HTTPException(status_code=422, detail=ANALYSIS_FAILED_DETAIL)
         if is_video and vision_res.get("key_frame_url"):
             extra_attachments.append(MediaAttachment(
                 case_id=case_id,
@@ -487,12 +533,16 @@ async def analyze_images_batch(
         for idx, upload in enumerate(files):
             safe_name = os.path.basename(upload.filename or f"image_{idx + 1}.jpg")
             tmp_path = os.path.join(tmp_dir, f"{idx}_{safe_name}")
-            with open(tmp_path, "wb") as out_file:
-                shutil.copyfileobj(upload.file, out_file)
+            _save_upload_with_limit(upload, tmp_path)
             from app.services.image_io import normalize_uploaded_image
             tmp_path = normalize_uploaded_image(tmp_path)
 
             vision_res = orchestrator.dispatch_and_orchestrate(tmp_path, "")
+            if _is_unreadable_media(vision_res):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Not able to analyze \"{safe_name}\". Please try again.",
+                )
             alert_title, alert_desc, _, is_safe = _derive_media_only_summary(
                 vision_res,
                 f"Civic Hazard Alert: {safe_name}",

@@ -102,6 +102,7 @@ class SanitationAgent(BaseHazardAgent):
 
         # Dedicated fine-tuned garbage model (garbage_best.pt)
         garbage_boxes = []
+        weak_garbage_boxes = []  # 0.18..0.35 boxes that passed the filters; used for burning-waste scenes
         weak_box_conf = 0.0  # best garbage-detector box even below the alert threshold (used as corroboration)
         gb_model = get_garbage_model()
         if gb_model is not None and img is not None:
@@ -128,6 +129,14 @@ class SanitationAgent(BaseHazardAgent):
                             cy_px = min(h - 1, max(0, int(((xyxyn[1] + xyxyn[3]) * 0.5) * h)))
                             if b_conf < 0.85 and (safe_mask[cy_px, cx_px] > 0 or safe_overlap >= 0.22):
                                 continue
+                        if 0.18 <= b_conf < 0.35:
+                            weak_garbage_boxes.append({
+                                "label": "Garbage / Waste",
+                                "confidence": b_conf,
+                                "bbox": xyxyn,
+                                "color": "#f59e0b",
+                                "department": self.department
+                            })
                         if b_conf >= 0.35:
                             yolo_garbage_found = True
                             yolo_conf = max(yolo_conf, b_conf)
@@ -180,11 +189,26 @@ class SanitationAgent(BaseHazardAgent):
             yolo_conf = max(yolo_conf, max(obj.get("confidence", 0.0) for obj in coco_litter_hits))
 
         # Unified classifier is >= 85% sure this is a different hazard (pothole/manhole/...) -> ignore weak garbage boxes
-        u_other_strong = (u_pred.get("top_class") in ("pothole", "manhole", "waterlogging", "fire")
+        # Fire is deliberately not in this list: burning garbage piles are the most common street fire,
+        # so a fire scene must still be able to report the waste it is burning.
+        u_other_strong = (u_pred.get("top_class") in ("pothole", "manhole", "waterlogging")
                           and float(u_pred.get("confidence", 0.0)) >= 0.85)
         if u_other_strong and yolo_garbage_found and yolo_conf < 0.6:
             yolo_garbage_found = False
             details["suppressed_by_unified"] = u_pred.get("top_class")
+
+        # Burning waste: flames and smoke hide the pile, so the garbage detector's confidence drops well below
+        # its normal 0.35 threshold. Accept a located weak box when the unified classifier sees both
+        # fire and garbage in the scene (fire alone, e.g. a building or vehicle fire, does not qualify).
+        u_probs_all = u_pred.get("probs") or {}
+        u_fire_prob = float(u_probs_all.get("fire", 0.0))
+        if (not yolo_garbage_found and weak_garbage_boxes
+                and u_fire_prob >= 0.25 and u_garbage_prob >= 0.30):
+            yolo_garbage_found = True
+            yolo_conf = max(yolo_conf, 0.35)
+            garbage_boxes.extend(weak_garbage_boxes[:4])
+            details["burning_waste_scene"] = True
+            tags.add("burning_waste")
 
         cones_present = context.get("traffic_cones_detected", 0) > 0
         safe_portrait_dominant = context.get("safe_object_ratio", 0.0) >= 0.28 and not yolo_garbage_found
@@ -212,6 +236,12 @@ class SanitationAgent(BaseHazardAgent):
                 and laplacian_var > 400
                 and mean_brightness > 50
             )
+
+        # The puddle check is colour-only (smooth, grey, mid-brightness road). In fire scenes smoke, flame glow
+        # and dusk light satisfy it on dry asphalt, so it is not trusted there.
+        if has_drainage_puddle and u_fire_prob >= 0.25:
+            has_drainage_puddle = False
+            details["puddle_ignored_fire_scene"] = True
 
         if is_major_garbage:
             tags.add("garbage_litter")

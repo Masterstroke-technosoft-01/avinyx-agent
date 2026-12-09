@@ -55,7 +55,16 @@ class RoadSafetyAgent(BaseHazardAgent):
                 tags=list(tags),
                 description=f"Road demarcation / traffic safety cones identified ({traffic_cones} cones detected). Road work zone active.",
                 is_emergency=False,
-                details={"traffic_cones_count": traffic_cones}
+                details={
+                    "traffic_cones_count": traffic_cones,
+                    "boxes": [{
+                        "label": "Traffic Cone",
+                        "confidence": 0.88,
+                        "bbox": bb,
+                        "color": "#f97316",
+                        "department": self.department,
+                    } for bb in context.get("traffic_cone_boxes", [])],
+                }
             )
 
         # 2. Potholes & Structural Asphalt Cavities (Severity 7)
