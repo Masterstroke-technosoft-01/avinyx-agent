@@ -7,6 +7,7 @@ from app.services.agents.base import BaseHazardAgent, HazardEvaluation
 _waterlogging_model = None
 _waterlogging_v2_model = None
 _waterlogging_v6_model = None
+_waterlogging_v7_model = None
 
 # Waterlogging classifier gates (tuned on datasets/hazard_realworld_test)
 WL_STRONG_CONF = 0.90     # v1 flooding prob for the strong tier
@@ -14,6 +15,8 @@ WL_SUPPORTED_CONF = 0.75  # v1 flooding prob that confirms together with a colou
 WL_UNIFIED_SUPPORT = 0.40 # strong tier corroboration #1: unified-model waterlogging prob
 WL_V2_VERIFY = 0.90       # strong tier corroboration #2: v2 classifier (trained with hard negatives) flooding prob
 WL_CONSENSUS_UNIFIED = 0.50  # consensus tier: v1 >= SUPPORTED + unified >= this + v2 >= WL_V2_VERIFY
+WL_AVERAGE_CONF = 0.80     # citizen photos: average flooding prob of v1, v5 and v6 (tuned on photos outside the test sets)
+WL_AVERAGE4_CONF = 0.60    # citizen photos: average flooding prob of v1, v5, v6 and v7b (muddy still water between walls)
 _manhole_model = None
 
 
@@ -57,6 +60,34 @@ def get_waterlogging_v6_model():
     return _waterlogging_v6_model if _waterlogging_v6_model else None
 
 
+def get_main_flood_model(context: Dict[str, Any]):
+    """Citizen photos: v7b (more underpass floods, fewer false alarms). CCTV, or v7b missing: v1, as before."""
+    global _waterlogging_v7_model
+    if context.get("source", "citizen") != "cctv":
+        if _waterlogging_v7_model is None:
+            _waterlogging_v7_model = _load_weight("waterlogging_v7b_best.pt")
+        if _waterlogging_v7_model:
+            return _waterlogging_v7_model
+    return get_waterlogging_model()
+
+
+def average_flood_prob(img) -> float:
+    """Confidence that the flood classifiers agree on average, 0 when they do not or one is missing:
+    v1 + v5 + v6 >= WL_AVERAGE_CONF, or v1 + v5 + v6 + v7b >= WL_AVERAGE4_CONF."""
+    models = (get_waterlogging_model(), get_waterlogging_v2_model(), get_waterlogging_v6_model())
+    if any(m is None for m in models):
+        return 0.0
+    probs = [_flood_prob(m, img) for m in models]
+    avg = sum(probs) / 3
+    if avg >= WL_AVERAGE_CONF:
+        return avg
+    v7 = get_main_flood_model({})
+    if v7 is models[0]:  # v7b missing: v1 would count twice
+        return 0.0
+    avg4 = (sum(probs) + _flood_prob(v7, img)) / 4
+    return avg4 if avg4 >= WL_AVERAGE4_CONF else 0.0
+
+
 def _flood_prob(model, img) -> float:
     r = model(img, verbose=False)[0]
     idx = next(i for i, n in r.names.items() if n == "flooding")
@@ -66,7 +97,7 @@ def _flood_prob(model, img) -> float:
 def _is_street_flood(img, context: Dict[str, Any]) -> bool:
     """Flood classifiers agree the street is under water (same evidence as the strong waterlogging tier)."""
     try:
-        v1 = get_waterlogging_model()
+        v1 = get_main_flood_model(context)
         if v1 is None or _flood_prob(v1, img) < WL_STRONG_CONF:
             return False
         u_wl = float(((context.get("unified_prediction") or {}).get("probs") or {}).get("waterlogging", 0.0))
@@ -389,7 +420,7 @@ class WaterDrainageAgent(BaseHazardAgent):
         dl_waterlogging_detected = False
         dl_normal_road = False
         dl_conf = 0.0
-        wl_model = get_waterlogging_model()
+        wl_model = get_main_flood_model(context)
         if wl_model is not None and img is not None:
             try:
                 wl_res = wl_model(img, verbose=False)

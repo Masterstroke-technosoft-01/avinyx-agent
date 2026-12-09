@@ -11,6 +11,7 @@ data = WORK / "waterlogging"
 shutil.copytree(src, data, dirs_exist_ok=True,
                 ignore=lambda d, n: [x for x in n if Path(d) == src and x not in ("train", "val", "test")])
 print("cls:", {sp: {c.name: len(list(c.iterdir())) for c in sorted((data / sp).iterdir())} for sp in ("train", "val", "test")})
+assert list((data / "train" / "flooding").glob("kr7_*")), "old dataset version"
 W = {v: glob.glob(f"/kaggle/input/**/waterlogging_{v}_best.pt", recursive=True)[0] for v in ("v1", "v5", "v6")}
 M = dict(W)
 for name, start, seed in (("v7a", "v5", 42), ("v7b", "v1", 7)):
@@ -23,10 +24,11 @@ for k, w in M.items():
     m = YOLO(w)
     rep[k] = {s: round(float(m.val(data=str(data), split=s, imgsz=224).top1), 4) for s in ("val", "test")}
     up = {}
-    for c in ("flooding", "normal"):  # validation underpasses only
-        ps = sorted(str(p) for p in (data / "val" / c).glob("up7_*"))
+    for pre, c in ((a, b) for a in ("up7", "kr7") for b in ("flooding", "normal")):  # validation underpasses only
+        ps = sorted(str(p) for p in (data / "val" / c).glob(pre + "_*"))
+        assert ps, "old dataset version without " + pre
         i = next(i for i, n in m.names.items() if n == "flooding")
-        up[c] = f"{sum(float(r.probs.data[i]) >= .9 for p in ps for r in m.predict(p, imgsz=224, verbose=False))}/{len(ps)}"
+        up[f"{pre}_{c}"] = f"{sum(float(r.probs.data[i]) >= .9 for p in ps for r in m.predict(p, imgsz=224, verbose=False))}/{len(ps)}"
     rep[k]["val_underpass_flood>=0.9"] = up
 shutil.rmtree(data, ignore_errors=True)
 (WORK / "flood_v7_report.json").write_text(json.dumps(rep, indent=2)); print("FINAL_REPORT", rep)

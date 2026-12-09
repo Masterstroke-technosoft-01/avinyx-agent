@@ -218,6 +218,32 @@ class CivicHazardOrchestrator:
         return self.dispatch_and_orchestrate(path, text, source=source, camera_id=camera_id)
 
     @staticmethod
+    def _add_average_flood(hazards: List[HazardEvaluation], context: Dict[str, Any]) -> None:
+        """Citizen photos: the main flood classifier alone must not block a flood the other classifiers see together."""
+        if any(h.intent in ("water_drainage_issue", "pipeline_burst_drainage") for h in hazards):
+            return
+        try:
+            from app.services.agents.water_drainage_agent import average_flood_prob
+            avg = average_flood_prob(context["img"])
+        except Exception as ex:
+            logger.error(f"Average flood check failed: {ex}")
+            return
+        if avg <= 0.0:
+            return
+        hazards.append(HazardEvaluation(
+            agent_id="water_drainage_agent",
+            detected=True,
+            intent="water_drainage_issue",
+            department="Water Drainage",
+            severity=7,
+            confidence=round(avg, 2),
+            tags=["street_flooding", "waterlogging_risk", "deep_learning_verified_flooding", "average_model_flooding"],
+            description=f"Flood classifiers agree on average on road waterlogging / street flooding ({avg:.1%} confidence).",
+            is_emergency=False,
+            details={"average_flood_score": round(avg, 3)}
+        ))
+
+    @staticmethod
     def _add_cctv_flood(hazards: List[HazardEvaluation], context: Dict[str, Any], camera_id: Optional[str]) -> None:
         """
         CCTV frames: flooding confirmed by the v5 classifier (in waterlogging_v2_best.pt) AND v6 together. The main
@@ -421,6 +447,8 @@ class CivicHazardOrchestrator:
                 "agent_evaluations": []
             }
 
+        context["source"] = source
+
         # Fan-out to domain agents in parallel (skip redundant specialists when unified model is >= 92% certain)
         confirmed_hazards: List[HazardEvaluation] = []
         all_evaluations: List[Dict[str, Any]] = []
@@ -535,8 +563,8 @@ class CivicHazardOrchestrator:
                 # non-civic scenes (e.g. a car on dry tarmac at sunset) as waterlogging.
                 wl_vetoed = False
                 try:
-                    from app.services.agents.water_drainage_agent import get_waterlogging_model
-                    wl_model = get_waterlogging_model()
+                    from app.services.agents.water_drainage_agent import get_main_flood_model
+                    wl_model = get_main_flood_model(context)
                     if wl_model is not None and context.get("img") is not None:
                         wl_r = wl_model(context["img"], verbose=False)[0]
                         wl_probs = {wl_r.names[i]: float(c) for i, c in enumerate(wl_r.probs.data)}
@@ -633,6 +661,8 @@ class CivicHazardOrchestrator:
 
         if source == "cctv":
             self._add_cctv_flood(confirmed_hazards, context, camera_id)
+        else:
+            self._add_average_flood(confirmed_hazards, context)
 
         # Combine object tags from YOLO
         combined_tags = set()

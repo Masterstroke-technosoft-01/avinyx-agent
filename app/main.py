@@ -52,7 +52,7 @@ from app.workers.vision_agent import start_worker as start_vision_agent
 def startup_event():
     print("Preloading AI Vision models...")
     try:
-        from app.services.agents.water_drainage_agent import get_waterlogging_model, get_waterlogging_v2_model, get_manhole_model
+        from app.services.agents.water_drainage_agent import get_waterlogging_model, get_waterlogging_v2_model, get_waterlogging_v6_model, get_main_flood_model, get_manhole_model
         from app.services.agents.sanitation_agent import get_garbage_model, get_yolov5_garbage_model
         from app.services.agents.road_safety_agent import get_pothole_model
         from app.services.agents.fire_agent import get_fire_model
@@ -61,6 +61,8 @@ def startup_event():
 
         get_waterlogging_model()
         get_waterlogging_v2_model()
+        get_waterlogging_v6_model()
+        get_main_flood_model({})
         get_manhole_model()
         get_garbage_model()
         get_yolov5_garbage_model()

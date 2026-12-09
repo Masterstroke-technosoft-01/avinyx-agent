@@ -1,5 +1,6 @@
 r"""
-Build datasets/waterlogging_v7 = waterlogging_v6 + flooded / dry underpasses (datasets/underpass_v7 train + val, see build_underpass_v7.py),
+Build datasets/waterlogging_v7 = waterlogging_v6 + flooded / dry underpasses (datasets/underpass_v7 train + val, see build_underpass_v7.py)
++ cleaned Korean underpass photos (datasets/underpass_kr7, see build_underpass_kr7.py, not repeated),
 and the Kaggle upload folder. Goal: flooded underpasses that the live app misses (11/38 found on underpass_v7/test).
 underpass_v7/test is a benchmark and never goes in. Images matching a benchmark or a user photo are dropped.
 Underpass floods are repeated (x3, Andheri not: it already has the most frames) because they are few next to the old data.
@@ -15,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_waterlogging_v2 import DS, dh, imgs, orb, orb_match  # noqa: E402
 
 ROOT = DS.parent
+KR = DS / "underpass_kr7"
 BASE, NEW, OUT, UP = DS / "waterlogging_v6", DS / "underpass_v7", DS / "waterlogging_v7", DS / "_kaggle_upload" / "civic-flood-v7"
 
 
@@ -37,15 +39,15 @@ def main():
                 shutil.copy2(p, OUT / sp / c / p.name)
             if sp == "test":
                 continue
-            for p in imgs(NEW / sp / c):
+            for p in imgs(NEW / sp / c) + imgs(KR / sp / c):
                 o = orb(p) if c == "flooding" else None
                 if (H != dh(p)).sum(1).min() <= 20 or (o is not None and any(orb_match(o, u) >= 25 for u in UO)):
                     st[f"new_leak_dropped_{sp}_{c}"] += 1
                     print("dropped", p.name)
                     continue
                 shutil.copy2(p, OUT / sp / c / p.name)
-                st[f"new_{sp}_{c}"] += 1
-                if sp == "train" and c == "flooding" and "_andheri_" not in p.name:
+                st[f"new_{p.name[:3]}_{sp}_{c}"] += 1
+                if sp == "train" and c == "flooding" and "_andheri_" not in p.name and not p.name.startswith("kr7_"):
                     for k in (2, 3):
                         shutil.copy2(p, OUT / sp / c / f"{p.stem}_rep{k}{p.suffix}")
     print(dict(st))
