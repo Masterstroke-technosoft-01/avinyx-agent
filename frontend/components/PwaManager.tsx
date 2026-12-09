@@ -17,6 +17,16 @@ export default function PwaManager() {
 
   useEffect(() => {
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+      // Dev chunk URLs are not content-hashed, so the SW cache would serve stale JS
+      // after every edit (hydration mismatch). Only run it in production; clear it in dev.
+      if (process.env.NODE_ENV !== "production") {
+        navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister()));
+        if ("caches" in window) {
+          caches.keys().then((keys) => keys.filter((k) => k.startsWith("civiccare-pwa")).forEach((k) => caches.delete(k)));
+        }
+        return;
+      }
+
       navigator.serviceWorker
         .register("/sw.js", { scope: "/" })
         .catch((err) => console.warn("Service worker registration failed:", err));

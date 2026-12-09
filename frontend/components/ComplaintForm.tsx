@@ -166,7 +166,7 @@ export default function ComplaintForm() {
   // ---------------- Queued confirmation view ----------------
   if (queuedResult) {
     return (
-      <div className="bg-white border border-slate-200 rounded-lg p-6 shadow-2xs max-w-3xl mx-auto">
+      <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-6 shadow-2xs max-w-3xl mx-auto">
         <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
           <CheckCircle2 className="w-8 h-8 text-emerald-600 shrink-0" />
           <div>
@@ -194,7 +194,7 @@ export default function ComplaintForm() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <span>
             Status: <span className="font-semibold text-slate-700">Pending</span>
           </span>
@@ -213,7 +213,7 @@ export default function ComplaintForm() {
   // ---------------- Success view ----------------
   if (result) {
     return (
-      <div className="bg-white border border-slate-200 rounded-lg p-6 shadow-2xs max-w-3xl mx-auto">
+      <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-6 shadow-2xs max-w-3xl mx-auto">
         <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
           <CheckCircle2 className="w-8 h-8 text-emerald-600 shrink-0" />
           <div>
@@ -255,7 +255,7 @@ export default function ComplaintForm() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <span>Status: <span className="font-semibold text-slate-700">{result.status}</span></span>
           <button
             onClick={reset}
@@ -271,9 +271,9 @@ export default function ComplaintForm() {
 
   // ---------------- Form view ----------------
   return (
-    <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
       {/* Complaint details */}
-      <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-2xs space-y-4">
+      <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-5 shadow-2xs space-y-4">
         <h2 className="text-sm font-bold text-slate-900 pb-3 border-b border-slate-100 flex items-center gap-2">
           <FileText className="w-4 h-4 text-blue-600" />
           <span>Complaint Details</span>
@@ -286,7 +286,7 @@ export default function ComplaintForm() {
             onChange={(e) => setTitle(e.target.value)}
             maxLength={150}
             placeholder="e.g. Large pothole near bus stop"
-            className="w-full px-3 py-2 text-sm rounded border border-slate-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+            className="w-full px-3 py-2 text-base md:text-sm rounded border border-slate-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
           />
         </div>
 
@@ -297,7 +297,7 @@ export default function ComplaintForm() {
             onChange={(e) => setDescription(e.target.value)}
             rows={6}
             placeholder="What is the issue, how long has it been there, is anyone at risk?"
-            className="w-full px-3 py-2 text-sm rounded border border-slate-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-y"
+            className="w-full px-3 py-2 text-base md:text-sm rounded border border-slate-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-y"
           />
         </div>
 
@@ -315,7 +315,7 @@ export default function ComplaintForm() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <CameraCapture
                   onCapture={setFile}
-                  className="w-full text-xs font-medium text-blue-700 border border-blue-200 bg-blue-50/70 hover:bg-blue-100/70 py-3 rounded flex items-center justify-center gap-1.5"
+                  className="w-full text-sm md:text-xs font-medium text-blue-700 border border-blue-200 bg-blue-50/70 hover:bg-blue-100/70 py-3 rounded flex items-center justify-center gap-1.5"
                 >
                   <Camera className="w-4 h-4" />
                   Take photo
@@ -323,7 +323,7 @@ export default function ComplaintForm() {
                 <button
                   type="button"
                   onClick={() => fileInput.current?.click()}
-                  className="w-full text-xs font-medium text-slate-700 border border-dashed border-slate-300 hover:border-blue-400 hover:bg-blue-50/50 py-3 rounded flex items-center justify-center gap-1.5"
+                  className="w-full text-sm md:text-xs font-medium text-slate-700 border border-dashed border-slate-300 hover:border-blue-400 hover:bg-blue-50/50 py-3 rounded flex items-center justify-center gap-1.5"
                 >
                   <Upload className="w-4 h-4" />
                   Attach a file
@@ -343,7 +343,7 @@ export default function ComplaintForm() {
       </div>
 
       {/* Location */}
-      <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-2xs space-y-4 flex flex-col">
+      <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-5 shadow-2xs space-y-4 flex flex-col">
         <h2 className="text-sm font-bold text-slate-900 pb-3 border-b border-slate-100 flex items-center gap-2">
           <MapPin className="w-4 h-4 text-blue-600" />
           <span>Location *</span>
@@ -374,7 +374,7 @@ export default function ComplaintForm() {
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             placeholder="e.g. Opposite City Pride, Karve Road"
-            className="w-full px-3 py-2 text-sm rounded border border-slate-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+            className="w-full px-3 py-2 text-base md:text-sm rounded border border-slate-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
           />
         </div>
 
@@ -383,7 +383,7 @@ export default function ComplaintForm() {
           <select
             value={ward}
             onChange={(e) => setWard(e.target.value)}
-            className="w-full px-3 py-2 text-sm rounded border border-slate-300 bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+            className="w-full px-3 py-2 text-base md:text-sm rounded border border-slate-300 bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
           >
             {PUNE_PMC_WARDS.map((w) => (
               <option key={w} value={w}>
@@ -402,7 +402,7 @@ export default function ComplaintForm() {
               value={latitude}
               onChange={(e) => setLatitude(e.target.value)}
               placeholder="18.5204"
-              className="w-full px-3 py-2 text-xs rounded border border-slate-300 font-mono"
+              className="w-full px-3 py-2 text-base md:text-xs rounded border border-slate-300 font-mono"
             />
           </div>
           <div>
@@ -413,7 +413,7 @@ export default function ComplaintForm() {
               value={longitude}
               onChange={(e) => setLongitude(e.target.value)}
               placeholder="73.8567"
-              className="w-full px-3 py-2 text-xs rounded border border-slate-300 font-mono"
+              className="w-full px-3 py-2 text-base md:text-xs rounded border border-slate-300 font-mono"
             />
           </div>
         </div>

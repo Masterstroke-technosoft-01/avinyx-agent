@@ -3,6 +3,8 @@ import type { NextConfig } from "next";
 const backendOrigin = (process.env.BACKEND_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
 
 const nextConfig: NextConfig = {
+  // Let the dev server serve its scripts/HMR to Cloudflare quick-tunnel URLs (mobile testing)
+  allowedDevOrigins: ["*.trycloudflare.com"],
   devIndicators: false, // hides the Next.js "N" button in development; errors are still shown
   async headers() {
     return [

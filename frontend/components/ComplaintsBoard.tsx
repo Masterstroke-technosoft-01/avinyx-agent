@@ -151,9 +151,9 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
   }, [cases, dept, status, query]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 md:space-y-5">
       {/* Header */}
-      <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-5 shadow-2xs flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-slate-900 flex items-center gap-2">
             <Inbox className="w-5 h-5 text-blue-600" />
@@ -175,7 +175,7 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
       </div>
 
       {/* Department summary (click to filter) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 md:gap-3">
         <button
           onClick={() => setDept(ALL)}
           className={`text-left bg-white border rounded-lg p-3 shadow-2xs transition ${dept === ALL ? "border-blue-500 ring-1 ring-blue-500" : "border-slate-200 hover:border-slate-300"}`}
@@ -206,13 +206,13 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search title, ward, issue or ticket ID"
-            className="w-full pl-8 pr-3 py-2 text-sm rounded border border-slate-300 bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+            className="w-full pl-8 pr-3 py-2 text-base md:text-sm rounded border border-slate-300 bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
           />
         </div>
         <select
           value={status}
           onChange={(e) => setStatus(e.target.value)}
-          className="px-3 py-2 text-sm rounded border border-slate-300 bg-white"
+          className="flex-1 md:flex-none px-3 py-2 text-base md:text-sm rounded border border-slate-300 bg-white"
           aria-label="Filter by status"
         >
           {statuses.map((s) => (
@@ -250,7 +250,7 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
           return (
             <div
               key={c.id}
-              className="grid grid-cols-[64px_1fr] md:grid-cols-[64px_1fr_190px_110px_120px_110px] gap-3 px-4 py-3 border-b border-slate-100 last:border-0 items-center hover:bg-slate-50/60"
+              className="grid grid-cols-[64px_1fr] md:grid-cols-[64px_1fr_190px_110px_120px_110px] gap-3 px-3 md:px-4 py-3 border-b border-slate-100 last:border-0 items-center hover:bg-slate-50/60"
             >
               <div className="w-16 h-12 rounded bg-slate-100 overflow-hidden flex items-center justify-center">
                 {img ? (
