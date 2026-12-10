@@ -69,7 +69,7 @@ def acc(split):
 # class weights against imbalance
 cnt = np.bincount([y for _, y in S["train"]], minlength=2)
 crit = nn.CrossEntropyLoss(weight=torch.tensor(cnt.sum() / (2 * cnt), dtype=torch.float32, device=dev), label_smoothing=0.05)
-scaler = torch.cuda.amp.GradScaler()
+scaler = torch.amp.GradScaler("cuda")
 
 def run(stage, epochs, params, lr):
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=0.05)
@@ -94,8 +94,10 @@ def run(stage, epochs, params, lr):
 for p in net.enc.parameters(): p.requires_grad = False
 b1 = run("stage1", 6, list(net.head.parameters()), 1e-3)
 # Stage 2: unfreeze last 4 transformer blocks + post-layernorm + attention-pool head
-layers = net.enc.vision_model.encoder.layers
-train_mods = list(layers[-4:]) + [net.enc.vision_model.post_layernorm, net.enc.vision_model.head]
+vm = getattr(net.enc, "vision_model", net.enc)  # transformers moved the inner model in newer versions
+layers = vm.encoder.layers
+train_mods = list(layers[-4:]) + [getattr(vm, n) for n in ("post_layernorm", "head") if getattr(vm, n, None) is not None]
+print("stage2 trains", len(train_mods), "modules")
 for m in train_mods:
     for p in m.parameters(): p.requires_grad = True
 params = [{"params": [p for m in train_mods for p in m.parameters()], "lr": 2e-5}, {"params": list(net.head.parameters()), "lr": 2e-4}]
