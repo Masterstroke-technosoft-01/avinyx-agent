@@ -1,0 +1,1 @@
+{"id": "vipul0001/civic-fire-smoke-v5-train", "title": "civic-fire-smoke-v5-train", "code_file": "train_fire_smoke_v5.py", "language": "python", "kernel_type": "script", "is_private": true, "enable_gpu": true, "enable_internet": true, "dataset_sources": ["vipul0001/civic-fire-smoke-v5", "vipul0001/civic-fire-unified-v4"], "competition_sources": [], "kernel_sources": []}
