@@ -7,7 +7,7 @@
   (dba5 + current live fire model as weights/fire_v4_best.pt). fire_v4 itself is reused from civic-fire-unified-v4.
 Licence: README says "research purposes" only -> keep the trained model research-only until cleared.
 """
-import glob, io, json, os, random, shutil, sys, zipfile
+import glob, io, json, os, random, re, shutil, sys, zipfile
 from pathlib import Path
 from PIL import Image
 
@@ -69,6 +69,7 @@ print("groups:", len(g))
 shutil.rmtree(OUT, ignore_errors=True)
 count = {s: [0, 0, 0] for s in ("train", "val", "test")}  # images, flame boxes, smoke boxes
 for i, (stem, n, lab, _) in enumerate(items):
+    stem = re.sub(r"[^A-Za-z0-9._-]", "_", stem)  # Kaggle rejects spaces / brackets in file names
     sp = split[i]
     for k in ("images", "labels"): (OUT / k / sp).mkdir(parents=True, exist_ok=True)
     (OUT / "images" / sp / f"dba5_{stem}.jpg").write_bytes(z.read(n))

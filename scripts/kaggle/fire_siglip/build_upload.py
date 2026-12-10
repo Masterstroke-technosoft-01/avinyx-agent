@@ -7,7 +7,7 @@ unified_v4 normal / garbage / pothole / manhole / waterlogging, waterlogging_v8 
 Leak control: drops near-duplicates (dHash <= 4) of every test set and every frame of a video used in video_fire_test.
 Images already on Kaggle are referenced there; only DBA (resized to 640 px) and video frames are uploaded.
 """
-import glob, json, random, shutil, sys
+import glob, json, random, re, shutil, sys
 from collections import Counter
 from pathlib import Path
 from PIL import Image
@@ -92,7 +92,7 @@ out, done = [], {}
 for p, rel, lab, src, crop in keep:
     if rel is None:
         if p not in done:
-            dst = UP / "extra" / src.replace("_crop", "") / (Path(p).stem + ".jpg"); dst.parent.mkdir(parents=True, exist_ok=True)
+            dst = UP / "extra" / src.replace("_crop", "") / (re.sub(r"[^A-Za-z0-9._-]", "_", Path(p).stem) + ".jpg"); dst.parent.mkdir(parents=True, exist_ok=True)  # safe names: Kaggle rejects spaces / brackets
             im = Image.open(p).convert("RGB"); im.thumbnail((640, 640)); im.save(dst, quality=88)
             done[p] = "civic-fire-siglip/extra/" + dst.relative_to(UP / "extra").as_posix()
         rel = done[p]
