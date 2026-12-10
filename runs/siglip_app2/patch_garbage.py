@@ -86,3 +86,11 @@ patch(R / "app/services/orchestrator.py", [(
 
     @staticmethod
     def _add_average_flood(''')])
+
+patch(R / "app/services/orchestrator.py", [(
+"""                if not (det_box >= 0.5 or (det_box >= 0.35 and probs.get("garbage", 0) >= 0.6)
+                        or (probs.get("garbage", 0) >= 0.85 and not is_ir)):""",
+"""                # SigLIP garbage verifier sure on its own (GARBAGE_SIGLIP_ALONE) also counts as strong evidence
+                siglip_sure = float(d.get("siglip_garbage_prob", 0) or 0) >= 0.874
+                if not (det_box >= 0.5 or (det_box >= 0.35 and probs.get("garbage", 0) >= 0.6)
+                        or (probs.get("garbage", 0) >= 0.85 and not is_ir) or siglip_sure):""")])
