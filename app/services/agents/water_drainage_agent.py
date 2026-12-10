@@ -228,7 +228,17 @@ class WaterDrainageAgent(BaseHazardAgent):
                                 tags=list(tags),
                                 description=f"High-pressure water pipeline burst / geyser detected (Plume width: {x_max - x_min}px, turbulence variance: {lap_var:.0f}).",
                                 is_emergency=True,
-                                details={"plume_width": x_max - x_min, "turbulence_variance": round(lap_var, 1)}
+                                details={
+                                    "plume_width": int(x_max - x_min),
+                                    "turbulence_variance": round(lap_var, 1),
+                                    "boxes": [{
+                                        "label": "Pipeline Burst / Water Plume",
+                                        "confidence": 0.94,
+                                        "bbox": [round(int(x_min) / w, 4), 0.25, round(int(x_max) / w, 4), 0.75],
+                                        "color": "#0ea5e9",
+                                        "department": "Water Supply",
+                                    }],
+                                }
                             )
 
         # 2. Open / Missing Manhole Cover (Severity 9)
@@ -290,11 +300,11 @@ class WaterDrainageAgent(BaseHazardAgent):
                 pass
 
         # Check general YOLO detections for open manholes
-        yolo_open_manhole = any(
-            obj.get("class") in ["open_manhole", "open_uncovered_manhole"] and obj.get("confidence", 0) >= 0.35
-            for obj in context.get("yolo_objects", [])
-        )
-        if yolo_open_manhole:
+        yolo_manhole_objs = [
+            obj for obj in context.get("yolo_objects", [])
+            if obj.get("class") in ["open_manhole", "open_uncovered_manhole"] and obj.get("confidence", 0) >= 0.35
+        ]
+        if yolo_manhole_objs:
             tags.add("open_manhole_hazard")
             tags.add("subterranean_cavity")
             return HazardEvaluation(
@@ -307,7 +317,16 @@ class WaterDrainageAgent(BaseHazardAgent):
                 tags=list(tags),
                 description="Deep Learning vision model detected hazardous open/uncovered manhole void on road surface.",
                 is_emergency=True,
-                details={"detection_source": "deep_learning_manhole"}
+                details={
+                    "detection_source": "deep_learning_manhole",
+                    "boxes": [{
+                        "label": "Open Manhole",
+                        "confidence": obj.get("confidence", 0.94),
+                        "bbox": obj["bbox"],
+                        "color": "#dc2626",
+                        "department": "Sewerage & Drainage",
+                    } for obj in yolo_manhole_objs if isinstance(obj.get("bbox"), list)],
+                }
             )
 
         # Stricter HoughCircles fallback when no intact manhole cover was confirmed.
@@ -352,7 +371,19 @@ class WaterDrainageAgent(BaseHazardAgent):
                             tags=list(tags),
                             description="Open/uncovered manhole void detected on road surface with severe fall hazard.",
                             is_emergency=True,
-                            details={"center": [int(cx), int(cy)], "radius": int(r_c), "void_brightness": round(mean_circle_val, 1)}
+                            details={
+                                "center": [int(cx), int(cy)],
+                                "radius": int(r_c),
+                                "void_brightness": round(mean_circle_val, 1),
+                                "boxes": [{
+                                    "label": "Open Manhole Void",
+                                    "confidence": 0.90,
+                                    "bbox": [round((cx - r_c) / w, 4), round((cy - r_c) / h, 4),
+                                             round((cx + r_c) / w, 4), round((cy + r_c) / h, 4)],
+                                    "color": "#dc2626",
+                                    "department": "Sewerage & Drainage",
+                                }],
+                            }
                         )
 
         # 3. Road Waterlogging & Street Flooding (Severity 8)
@@ -484,7 +515,11 @@ class WaterDrainageAgent(BaseHazardAgent):
                     tags=list(tags),
                     description=f"Active road water leakage cordoned with safety cones (Coverage: {road_water_ratio:.1%}).",
                     is_emergency=True,
-                    details={"coverage": f"{road_water_ratio:.1%}", "traffic_cones_present": True}
+                    details={
+                        "coverage": f"{road_water_ratio:.1%}",
+                        "traffic_cones_present": True,
+                        "boxes": puddle_boxes or [{"label": "Road Water Leakage", "confidence": 0.88, "bbox": [0.05, 0.45, 0.95, 0.95], "color": "#0ea5e9", "department": "Water Supply"}],
+                    }
                 )
             else:
                 severity = 8 if road_water_ratio >= 0.12 else 7

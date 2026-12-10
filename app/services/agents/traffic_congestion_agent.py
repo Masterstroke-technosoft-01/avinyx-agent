@@ -41,7 +41,27 @@ class TrafficCongestionAgent(BaseHazardAgent):
 
         vehicle_coverage = min(1.0, total_area)
 
+        # Strongest detections first, then a single "Congestion Zone" box that encloses the
+        # vehicle cluster so the UI can point at where the jam actually is.
+        boxes.sort(key=lambda b: b.get("confidence", 0), reverse=True)
+        boxes = boxes[:25]
+        if boxes:
+            zone = [
+                min(b["bbox"][0] for b in boxes), min(b["bbox"][1] for b in boxes),
+                max(b["bbox"][2] for b in boxes), max(b["bbox"][3] for b in boxes),
+            ]
+            boxes.insert(0, {
+                "label": "Congestion Zone",
+                "confidence": 0.0,  # set per severity tier below
+                "bbox": [round(max(0.0, v), 4) if i < 2 else round(min(1.0, v), 4) for i, v in enumerate(zone)],
+                "color": "#f59e0b",
+                "department": self.department,
+                "kind": "zone",
+            })
+
         if vehicle_count >= 9 or (vehicle_count >= 7 and vehicle_coverage >= 0.30):
+            if boxes and boxes[0].get("kind") == "zone":
+                boxes[0]["confidence"] = 0.90
             return HazardEvaluation(
                 agent_id=self.agent_id,
                 detected=True,
@@ -58,11 +78,13 @@ class TrafficCongestionAgent(BaseHazardAgent):
                 details={
                     "vehicle_count": vehicle_count,
                     "vehicle_coverage": round(vehicle_coverage, 3),
-                    "boxes": boxes[:10],
+                    "boxes": boxes,
                 },
             )
 
         if vehicle_count >= 6 and vehicle_coverage >= 0.22:
+            if boxes and boxes[0].get("kind") == "zone":
+                boxes[0]["confidence"] = 0.84
             return HazardEvaluation(
                 agent_id=self.agent_id,
                 detected=True,
@@ -79,7 +101,7 @@ class TrafficCongestionAgent(BaseHazardAgent):
                 details={
                     "vehicle_count": vehicle_count,
                     "vehicle_coverage": round(vehicle_coverage, 3),
-                    "boxes": boxes[:10],
+                    "boxes": boxes,
                 },
             )
 

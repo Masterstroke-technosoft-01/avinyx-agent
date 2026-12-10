@@ -26,13 +26,44 @@ import { useApp } from "../context/AppContext";
 import { CivicCase, Department, CasePriority } from "../types";
 import { PUNE_PMC_WARDS } from "../data/wards";
 import CameraCapture from "./CameraCapture";
+import DetectionOverlay, { normalizeBoxes } from "./DetectionOverlay";
 import SLABadge, { PriorityBadge, StatusBadge } from "./SLABadge";
 import {
   BackendOfflineError,
   canUseLocalhostFallback,
-  enqueueOfflineComplaint,
   submitCaseFormData,
 } from "../lib/offlineQueue";
+
+/** Uploads larger than this are rejected before sending (the backend enforces the same limit). */
+const MAX_UPLOAD_BYTES = 9 * 1024 * 1024;
+const ANALYSIS_FAILED_MESSAGE = "Not able to analyze the image. Please try again.";
+
+function formatMB(bytes: number) {
+  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+async function readErrorDetail(res: Response): Promise<string> {
+  try {
+    const data = await res.json();
+    if (typeof data?.detail === "string") return data.detail;
+  } catch {
+    // not JSON
+  }
+  return ANALYSIS_FAILED_MESSAGE;
+}
+
+/**
+ * Message shown when an analysis request fails. Network/server failures get the generic
+ * "try again" message; a specific reason from the backend (e.g. file too large) is shown as-is.
+ */
+function analysisErrorMessage(err: unknown): string {
+  if (err instanceof BackendOfflineError) return ANALYSIS_FAILED_MESSAGE;
+  const msg = err instanceof Error ? err.message : "";
+  if (!msg || /fetch|network|load failed|server error|failed \(|could not reach|internal|unexpected/i.test(msg)) {
+    return ANALYSIS_FAILED_MESSAGE;
+  }
+  return msg;
+}
 
 // Curated Pune Municipal Corporation Presets for 1-click test evaluations
 const PRESET_HAZARD_SNAPSHOTS = [
@@ -161,8 +192,26 @@ export default function MediaOnlyUpload() {
       priority: string;
       confidence: number;
       tags: string[];
+      bounding_boxes?: unknown[];
     }>;
   } | null>(null);
+  // Boxes for the current single-image result. Gated on analyzedCase, which every new
+  // selection/scan clears, so boxes from a previous photo never land on a new one.
+  const isVideoFile = !!selectedFile?.type?.startsWith("video/");
+  const detectionBoxes =
+    analyzedCase && !isVideoFile ? normalizeBoxes(rawAiResponse?.bounding_boxes) : [];
+  const aiIntent: string = rawAiResponse?.ai_intent || rawAiResponse?.intent || "";
+  const showSceneLevelNote =
+    !!analyzedCase &&
+    !isScanning &&
+    !isVideoFile &&
+    !!previewUrl &&
+    batchPreviews.length === 0 &&
+    !!rawAiResponse &&
+    detectionBoxes.length === 0 &&
+    !!aiIntent &&
+    !/no_civic_hazard|safe|normal/i.test(aiIntent);
+
   const [filingBatchIndex, setFilingBatchIndex] = useState<number | null>(null);
   const [filedBatchCases, setFiledBatchCases] = useState<Record<number, string>>({});
 
@@ -180,6 +229,16 @@ export default function MediaOnlyUpload() {
   const handleFilesSelected = (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList);
     if (incoming.length === 0) return;
+
+    const oversized = incoming.filter((f) => f.size > MAX_UPLOAD_BYTES);
+    if (oversized.length > 0) {
+      setErrorMessage(
+        oversized.length === 1
+          ? `"${oversized[0].name}" is ${formatMB(oversized[0].size)}. Files must be 9 MB or smaller.`
+          : `${oversized.length} files are larger than 9 MB. Files must be 9 MB or smaller.`
+      );
+      return;
+    }
 
     if (incoming.length === 1 && batchFiles.length === 0) {
       const file = incoming[0];
@@ -261,12 +320,9 @@ export default function MediaOnlyUpload() {
       });
       setSelectedFile(file);
     } catch {
-      // Fallback dummy file if CORS blocks preset fetch
-      const dummyBlob = new Blob(["preset-data"], { type: "image/jpeg" });
-      const file = new File([dummyBlob], `${preset.name.toLowerCase().replace(/\s+/g, "_")}.jpg`, {
-        type: "image/jpeg",
-      });
-      setSelectedFile(file);
+      setSelectedFile(null);
+      setPreviewUrl(null);
+      setErrorMessage("Could not load the sample image. Please try again or upload your own photo.");
     }
   };
 
@@ -331,7 +387,9 @@ export default function MediaOnlyUpload() {
       try {
         const res = await fetch("/api/backend/cases/analyze-batch", { method: "POST", body: formData });
         if (res.ok) data = await res.json();
-      } catch {
+        else if (res.status < 500) throw new Error(await readErrorDetail(res));
+      } catch (e) {
+        if (e instanceof Error && e.message && !/fetch|network|load failed/i.test(e.message)) throw e;
         // Proxy unreachable
       }
 
@@ -341,7 +399,7 @@ export default function MediaOnlyUpload() {
           body: formData,
         });
         if (!directRes.ok) {
-          throw new Error(`Batch scan failed (${directRes.status})`);
+          throw new Error(directRes.status < 500 ? await readErrorDetail(directRes) : "Batch scan failed (" + directRes.status + ")");
         }
         data = await directRes.json();
       }
@@ -361,7 +419,8 @@ export default function MediaOnlyUpload() {
     } catch (err: any) {
       clearTimeout(timer1);
       clearTimeout(timer2);
-      setErrorMessage(err?.message || "Could not reach backend batch alert endpoint (/api/v1/cases/analyze-batch).");
+      console.error("Batch scan failed:", err);
+      setErrorMessage(analysisErrorMessage(err));
     } finally {
       setIsScanning(false);
     }
@@ -380,34 +439,13 @@ export default function MediaOnlyUpload() {
       if (longitude) formData.append("longitude", String(longitude));
       formData.append("notify_me_via", notifyPreference);
 
-      let backendData: any = null;
-      try {
-        backendData = await submitCaseFormData("/cases/media-only", formData);
-      } catch (err) {
-        if (err instanceof BackendOfflineError) {
-          const queued = await enqueueOfflineComplaint({
-            kind: "media-only",
-            ward: selectedWard || undefined,
-            latitude: latitude ? String(latitude) : undefined,
-            longitude: longitude ? String(longitude) : undefined,
-            notify_me_via: notifyPreference,
-            file,
-            fileName: file.name,
-            fileType: file.type,
-          });
-          setFiledBatchCases((prev) => ({ ...prev, [index]: queued.id }));
-          addToast("Case Queued", `Saved ${file.name} for processing (${queued.id})`, "info");
-          return;
-        }
-      }
-
-      if (backendData) {
-        const saved = addBackendCase(backendData);
-        setFiledBatchCases((prev) => ({ ...prev, [index]: saved.id }));
-        addToast("Alert Filed as Case", `Registered ${saved.id} (${saved.department})`, "success");
-      } else {
-        setErrorMessage("Failed to register confirmed alert as a case.");
-      }
+      const backendData = await submitCaseFormData("/cases/media-only", formData);
+      const saved = addBackendCase(backendData);
+      setFiledBatchCases((prev) => ({ ...prev, [index]: saved.id }));
+      addToast("Alert Filed as Case", `Registered ${saved.id} (${saved.department})`, "success");
+    } catch (err: any) {
+      console.error("Filing batch alert failed:", err);
+      setErrorMessage(analysisErrorMessage(err));
     } finally {
       setFilingBatchIndex(null);
     }
@@ -451,209 +489,23 @@ export default function MediaOnlyUpload() {
       if (longitude) formData.append("longitude", String(longitude));
       formData.append("notify_me_via", notifyPreference);
 
-      let backendData: any = null;
+      // No offline queue and no local simulation: a result is only ever shown when the backend analysed the photo.
+      const backendData = await submitCaseFormData("/cases/media-only", formData);
 
-      try {
-        backendData = await submitCaseFormData("/cases/media-only", formData);
-      } catch (err) {
-        if (err instanceof BackendOfflineError) {
-          await enqueueOfflineComplaint({
-            kind: "media-only",
-            ward: selectedWard || undefined,
-            latitude: latitude ? String(latitude) : undefined,
-            longitude: longitude ? String(longitude) : undefined,
-            notify_me_via: notifyPreference,
-            file: selectedFile,
-            fileName: selectedFile.name,
-            fileType: selectedFile.type,
-          });
-        } else {
-          throw err;
-        }
-      }
-
-      // Clear timers
       clearTimeout(timer1);
       clearTimeout(timer2);
       clearTimeout(timer3);
 
-      if (backendData) {
-        // Backend successfully processed through YOLOv8 & Agent Tasks
-        setRawAiResponse(backendData);
-        const savedCase = addBackendCase(backendData);
-        setAnalyzedCase(savedCase);
-        addToast("Autonomous Case Registered", `Classified as ${savedCase.title} with Priority ${savedCase.priority}`, "success");
-      } else {
-        // 3. Fallback: Local Simulation if FastAPI server is not currently running
-        console.info("FastAPI backend server offline. Executing high-fidelity local AI Vision simulation.");
-
-        // Derive classification based on preset or filename
-        const presetMatch = PRESET_HAZARD_SNAPSHOTS.find((p) => p.name === usedPreset);
-        const fileNameLower = selectedFile.name.toLowerCase();
-
-        let detectedDept: Department = "Roads & Infrastructure";
-        let detectedIntent = "pothole_cavity_detected";
-        let title = "ROAD HAZARD: Asphalt Fracture & Pothole";
-        let severity = 8;
-        let priority: CasePriority = "High";
-        let tags = ["#pothole", "#road_surface_damage", "#traffic_hazard"];
-
-        const hasWater = fileNameLower.includes("water") || fileNameLower.includes("flood") || fileNameLower.includes("drain") || fileNameLower.includes("pipe");
-        const hasWaste = fileNameLower.includes("waste") || fileNameLower.includes("garbage") || fileNameLower.includes("trash") || fileNameLower.includes("litter");
-        const hasElectric = fileNameLower.includes("electric") || fileNameLower.includes("wire") || fileNameLower.includes("cable") || fileNameLower.includes("signal");
-        const hasFire = fileNameLower.includes("fire") || fileNameLower.includes("flame") || fileNameLower.includes("smoke") || fileNameLower.includes("burn") || fileNameLower.includes("blaze");
-        const hasManholeSewer = fileNameLower.includes("manhole") || fileNameLower.includes("sewer") || fileNameLower.includes("sewage");
-        const hasTraffic = fileNameLower.includes("traffic") || fileNameLower.includes("congestion") || fileNameLower.includes("jam");
-
-        if (presetMatch) {
-          detectedDept = presetMatch.dept;
-          detectedIntent = presetMatch.hazard;
-          severity = presetMatch.expectedSeverity;
-          title = presetMatch.hazard === "compound_waste_waterlogging_hazard"
-            ? "MULTI-HAZARD CIVIC ALERT: Street Waterlogging & Overflowing Solid Waste"
-            : `${presetMatch.dept.toUpperCase()}: ${presetMatch.name}`;
-          priority = severity >= 9 ? "Emergency" : severity >= 7 ? "High" : "Medium";
-          tags = [`#${presetMatch.hazard}`, `#${detectedDept.toLowerCase()}`, `#pune_pmc`];
-          if (presetMatch.hazard === "compound_waste_waterlogging_hazard") {
-            tags.push("#multi_hazard", "#water_drainage", "#solid_waste");
-          }
-        } else if (hasFire) {
-          detectedDept = "Fire Department";
-          detectedIntent = "active_fire_outbreak";
-          severity = 10;
-          title = "CRITICAL EMERGENCY: Active Fire Outbreak";
-          priority = "Emergency";
-          tags = ["#active_fire_outbreak", "#fire_department", "#heavy_smoke_plume", "#p0_emergency"];
-        } else if (hasManholeSewer) {
-          detectedDept = "Sewerage & Drainage";
-          detectedIntent = "open_manhole_hazard";
-          severity = 9;
-          title = "CRITICAL HAZARD: Open Manhole / Choked Sewage Drain";
-          priority = "Emergency";
-          tags = ["#open_manhole_hazard", "#sewerage_drainage", "#fall_risk"];
-        } else if (hasWater && hasWaste) {
-          detectedDept = "Solid Waste & Sanitation";
-          detectedIntent = "compound_waste_waterlogging_hazard";
-          severity = 8;
-          title = "MULTI-HAZARD CIVIC ALERT: Street Waterlogging & Overflowing Solid Waste";
-          priority = "High";
-          tags = ["#multi_hazard", "#street_waterlogging", "#solid_waste", "#water_drainage"];
-        } else if (hasWater && hasElectric) {
-          detectedDept = "Electrical & Traffic Signals";
-          detectedIntent = "live_wire_water_hazard";
-          severity = 10;
-          title = "CRITICAL P0 EMERGENCY: Dangling Live Wire Near Standing Water";
-          priority = "Emergency";
-          tags = ["#p0_emergency", "#live_wire", "#standing_water", "#electrocution_risk"];
-        } else if (fileNameLower.includes("pipe") || fileNameLower.includes("burst") || fileNameLower.includes("leak")) {
-          detectedDept = "Water Supply";
-          detectedIntent = "water_pipe_leak_hazard";
-          severity = 9;
-          title = "CRITICAL WATER HAZARD: Pressurized Pipeline Leak";
-          priority = "Emergency";
-          tags = ["#water_leak", "#pipeline_rupture", "#water_supply"];
-        } else if (hasWater) {
-          detectedDept = "Water Drainage";
-          detectedIntent = "water_drainage_issue";
-          severity = 8;
-          title = "WATER DRAINAGE: Street Waterlogging & Flooding";
-          priority = "High";
-          tags = ["#waterlogging", "#water_drainage", "#street_flooding"];
-        } else if (hasTraffic) {
-          detectedDept = "Traffic Control";
-          detectedIntent = "traffic_congestion";
-          severity = 6;
-          title = "TRAFFIC ALERT: Road Congestion & Bottleneck";
-          priority = "Medium";
-          tags = ["#traffic_congestion", "#traffic_control"];
-        } else if (fileNameLower.includes("garbage") || fileNameLower.includes("waste") || fileNameLower.includes("trash")) {
-          detectedDept = "Solid Waste & Sanitation";
-          detectedIntent = "waste_overflow";
-          severity = 6;
-          title = "SANITATION ALERT: Waste Accumulation & Overflow";
-          priority = "Medium";
-          tags = ["#garbage_dump", "#sanitation", "#solid_waste"];
-        } else if (fileNameLower.includes("electric") || fileNameLower.includes("wire") || fileNameLower.includes("light") || fileNameLower.includes("signal")) {
-          detectedDept = "Electrical & Traffic Signals";
-          detectedIntent = "live_wire_hazard";
-          severity = 10;
-          title = "CRITICAL EMERGENCY: Signal Fault / Live Electric Exposure";
-          priority = "Emergency";
-          tags = ["#live_wire", "#electrical_signals", "#pedestrian_danger"];
-        }
-
-        // Dynamic realistic confidence tailored to hazard type and input (e.g., 91.8% to 98.6%)
-        const baseConf = detectedDept === "Fire Department" ? 0.985
-          : detectedDept === "Electrical & Traffic Signals" ? 0.976
-          : detectedDept === "Sewerage & Drainage" ? 0.968
-          : detectedDept === "Roads & Infrastructure" ? 0.948
-          : detectedDept === "Solid Waste & Sanitation" ? 0.924
-          : detectedDept === "Water Supply" ? 0.962
-          : detectedDept === "Water Drainage" ? 0.944
-          : 0.938;
-        const dynamicConfidence = Math.min(0.992, Math.max(0.85, +(baseConf + ((selectedFile.size % 17) - 8) * 0.003).toFixed(3)));
-        const confidencePct = (dynamicConfidence * 100).toFixed(1);
-
-        const simulatedId = `CAS-${Math.floor(1000 + Math.random() * 9000)}`;
-        const now = new Date();
-        const simulatedCase: CivicCase = {
-          id: simulatedId,
-          title: title,
-          description: presetMatch?.desc || (
-            detectedIntent === "compound_waste_waterlogging_hazard"
-              ? `Autonomous AI Multi-Agent Orchestrator detected substantial street waterlogging combined with overflowing solid waste accumulation blocking drainage flow. Auto-assigned to Sanitation & Water Supply.`
-              : `Autonomous vision snapshot analysis classified hazard as ${detectedIntent}. Computer vision confidence: ${confidencePct}%. Auto-assigned to ${detectedDept} for emergency crew inspection.`
-          ),
-          department: detectedDept,
-          citizenId: "citizen-vision-user",
-          citizenName: "Citizen Reporter",
-          citizenEmail: "citizen.pmc@pune.gov.in",
-          citizenPhone: "+91 98230 11223",
-          location: {
-            address: `${selectedWard}, Pune`,
-            ward: selectedWard,
-            lat: latitude,
-            lng: longitude,
-          },
-          status: severity >= 8 ? "In Progress" : "Pending",
-          priority: priority,
-          createdAt: now.toISOString(),
-          dueDate: new Date(now.getTime() + (priority === "Emergency" ? 24 : 72) * 60 * 60 * 1000).toISOString(),
-          images: [previewUrl || ""],
-          remarks: [
-            {
-              id: `rem-${Date.now()}`,
-              authorName: "Civic Vision Multi-Agent Engine",
-              authorRole: "System Autonomous Dispatcher",
-              text: `Computer Vision classification: ${detectedIntent} (Confidence: ${confidencePct}%, Severity: ${severity}/10). Auto-dispatched to ${detectedDept}.`,
-              timestamp: now.toISOString(),
-            },
-          ],
-          aiAnalysis: {
-            detectedCategory: `${detectedDept} - ${detectedIntent}`,
-            confidence: dynamicConfidence,
-            suggestedPriority: priority,
-            detectedHazards: tags,
-            estimatedResolutionDays: priority === "Emergency" ? 1 : 3,
-          },
-        };
-
-        addCivicCase(simulatedCase);
-        setAnalyzedCase(simulatedCase);
-        setRawAiResponse({
-          id: simulatedId,
-          title: title,
-          assigned_department: detectedDept,
-          ai_severity: severity,
-          ai_intent: detectedIntent,
-          status: simulatedCase.status,
-          simulated: true,
-        });
-        addToast("AI Vision Case Filed", `${title} (${detectedDept})`, "success");
-      }
+      setRawAiResponse(backendData);
+      const savedCase = addBackendCase(backendData);
+      setAnalyzedCase(savedCase);
+      addToast("Autonomous Case Registered", `Classified as ${savedCase.title} with Priority ${savedCase.priority}`, "success");
     } catch (err: any) {
+      clearTimeout(timer1);
+      clearTimeout(timer2);
+      clearTimeout(timer3);
       console.error("AI Vision submission failed:", err);
-      setErrorMessage(err?.message || "Failed to analyze image. Please try again.");
+      setErrorMessage(analysisErrorMessage(err));
     } finally {
       setIsScanning(false);
     }
@@ -811,6 +663,31 @@ export default function MediaOnlyUpload() {
                   <span className="hidden md:inline">Browse Local Files</span>
                 </button>
               </div>
+            ) : detectionBoxes.length > 0 && !isScanning ? (
+              <div className="space-y-2">
+                <div className="rounded-lg border border-slate-200 overflow-hidden">
+                  <DetectionOverlay
+                    src={previewUrl}
+                    alt="Hazard snapshot with AI detections"
+                    boxes={detectionBoxes}
+                    maxHeightClass="max-h-80 sm:max-h-96"
+                  />
+                </div>
+                <div className="flex items-center justify-between bg-slate-50 border border-slate-200 px-3 py-1.5 rounded text-xs">
+                  <div className="flex items-center gap-1.5 truncate text-slate-700">
+                    <FileImage className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    <span className="truncate font-mono text-[11px]">
+                      {selectedFile?.name || "hazard_snapshot.jpg"}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    className="text-blue-600 hover:text-blue-800 text-[11px] font-semibold underline shrink-0 ml-2"
+                  >
+                    Change
+                  </button>
+                </div>
+              </div>
             ) : (
               <div className="relative rounded-lg overflow-hidden border border-slate-200 bg-slate-900 group">
                 <img
@@ -846,6 +723,16 @@ export default function MediaOnlyUpload() {
                   </button>
                 </div>
               </div>
+            )}
+
+            {showSceneLevelNote && (
+              <p className="mt-2 flex items-start gap-1.5 text-[11px] text-slate-500">
+                <Info className="w-3.5 h-3.5 mt-px shrink-0 text-slate-400" />
+                <span>
+                  This result is a whole-scene classification: the model judged the entire photo, so there is no
+                  specific spot to mark on the image.
+                </span>
+              </p>
             )}
 
             {!isScanning && batchFiles.length < 10 && (
@@ -1063,13 +950,24 @@ export default function MediaOnlyUpload() {
                         : "border-slate-200 bg-slate-50/50"
                     }`}
                   >
-                    {batchPreviews[item.index] && (
-                      <img
-                        src={batchPreviews[item.index]}
-                        alt={item.filename}
-                        className="w-16 h-16 rounded object-cover border border-slate-200 shrink-0"
-                      />
-                    )}
+                    {batchPreviews[item.index] &&
+                      (normalizeBoxes(item.bounding_boxes).length > 0 ? (
+                        <div className="w-24 shrink-0 rounded border border-slate-200 overflow-hidden">
+                          <DetectionOverlay
+                            src={batchPreviews[item.index]}
+                            alt={item.filename}
+                            boxes={normalizeBoxes(item.bounding_boxes)}
+                            compact
+                            maxHeightClass="max-h-24"
+                          />
+                        </div>
+                      ) : (
+                        <img
+                          src={batchPreviews[item.index]}
+                          alt={item.filename}
+                          className="w-16 h-16 rounded object-cover border border-slate-200 shrink-0"
+                        />
+                      ))}
                     <div className="flex-1 min-w-0 space-y-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-bold text-slate-900 truncate">
@@ -1167,11 +1065,6 @@ export default function MediaOnlyUpload() {
                   </div>
                 </div>
 
-                {rawAiResponse?.simulated && (
-                  <span className="text-[10px] bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded font-mono">
-                    Local Sim Active
-                  </span>
-                )}
               </div>
 
               {/* Severity Gauge */}
