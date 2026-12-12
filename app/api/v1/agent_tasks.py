@@ -175,23 +175,26 @@ def submit_agent_result(task_id: UUID, result_in: AgentTaskResult, background_ta
                 attachment = db.query(MediaAttachment).filter(MediaAttachment.case_id == parent_case.id).first()
                 attachment_path = attachment.file_url if attachment else None
                 
+                # Email: department inboxes registered on the Department Emails page (not individual workers)
+                from app.services.email import department_alert_emails
+                for to_email in department_alert_emails(db, assigned_department):
+                    background_tasks.add_task(
+                        send_department_notification,
+                        to_email,
+                        str(parent_case.id),
+                        parent_case.title,
+                        master_severity,
+                        assigned_department,
+                        parent_case.ward,
+                        parent_case.latitude,
+                        parent_case.longitude,
+                        attachment_path,
+                        is_update
+                    )
+                # SMS: officials who chose SMS keep getting it as before
                 officials = db.query(User).filter(User.department_name == assigned_department).all()
                 for official in officials:
                     pref = official.notification_preference or "email"
-                    if pref in ["email", "both"]:
-                        background_tasks.add_task(
-                            send_department_notification,
-                            official.email,
-                            str(parent_case.id),
-                            parent_case.title,
-                            master_severity,
-                            assigned_department,
-                            parent_case.ward,
-                            parent_case.latitude,
-                            parent_case.longitude,
-                            attachment_path,
-                            is_update
-                        )
                     if pref in ["sms", "both"] and official.phone_number:
                         background_tasks.add_task(
                             send_sms_notification,

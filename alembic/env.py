@@ -27,7 +27,7 @@ from app.core.config import settings
 target_metadata = Base.metadata
 
 # Override sqlalchemy.url with our settings
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))  # '%' in URL-encoded passwords breaks configparser
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:

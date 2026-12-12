@@ -47,6 +47,7 @@ import {
 import { useApp } from "../context/AppContext";
 import { CivicCase, Department, User } from "../types";
 import CivicGISMap from "./CivicGISMap";
+import DepartmentEmailsPanel from "./DepartmentEmailsPanel";
 import AdvancedCaseTable from "./AdvancedCaseTable";
 import MediaOnlyUpload from "./MediaOnlyUpload";
 import VMSIntegrationDashboard from "./VMSIntegrationDashboard";
@@ -90,6 +91,8 @@ export default function SuperAdminDashboard() {
       ? "cases"
       : activeView === "departments"
       ? "departments"
+      : activeView === "department-emails"
+      ? "department-emails"
       : activeView === "users"
       ? "users"
       : activeView === "reports"
@@ -271,6 +274,16 @@ export default function SuperAdminDashboard() {
             }`}
           >
             Departments ({departments.length})
+          </button>
+          <button
+            onClick={() => setActiveView("department-emails")}
+            className={`px-3 py-1.5 rounded transition ${
+              currentTab === "department-emails"
+                ? "bg-white text-slate-900 shadow-2xs font-semibold"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Department Emails
           </button>
           <button
             onClick={() => setActiveView("users")}
@@ -638,6 +651,9 @@ export default function SuperAdminDashboard() {
           })}
         </div>
       )}
+
+      {/* ======================= TAB: DEPARTMENT EMAILS ======================= */}
+      {currentTab === "department-emails" && <DepartmentEmailsPanel />}
 
       {/* ======================= TAB: USERS ======================= */}
       {currentTab === "users" && (

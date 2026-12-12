@@ -49,6 +49,17 @@ from app.workers.geo_agent import start_worker as start_geo_agent
 from app.workers.vision_agent import start_worker as start_vision_agent
 
 @app.on_event("startup")
+def ensure_department_email_table():
+    """Department Emails page table (alembic d3e7a1c90b12); created here too so a fresh install works without a migration."""
+    try:
+        from app.core.database import engine
+        from app.models.notifications import DepartmentNotificationEmail
+        DepartmentNotificationEmail.__table__.create(bind=engine, checkfirst=True)
+    except Exception as ex:
+        logger.error(f"Could not create department_notification_emails table: {ex}")
+
+
+@app.on_event("startup")
 def startup_event():
     print("Preloading AI Vision models...")
     try:

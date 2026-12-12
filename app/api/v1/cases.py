@@ -323,10 +323,16 @@ def _process_and_create_case(
         citizen_notification_preference=str(notify_me_via or "none")
     )
 
-    # Geo-Spatial Deduplication (Within 50 meters)
+    # Geo-Spatial Deduplication (same department, within 50 meters)
     is_duplicate = False
     if latitude is not None and longitude is not None:
-        recent_cases = db.query(Case).filter(Case.status != "closed", Case.latitude.isnot(None), Case.longitude.isnot(None)).all()
+        # Only the SAME department's open case nearby is a duplicate: a fire next to a pothole is a new case
+        recent_cases = db.query(Case).filter(
+            Case.status.notin_(["closed", "duplicate"]),
+            Case.assigned_department == assigned_dept,
+            Case.latitude.isnot(None),
+            Case.longitude.isnot(None),
+        ).all()
         for c in recent_cases:
             if c.id != new_case.id:
                 dist = haversine(latitude, longitude, c.latitude, c.longitude)
@@ -404,18 +410,15 @@ def _process_and_create_case(
             alert_departments.add("Water Supply")
             alert_departments.add("Sanitation")
 
-        if master_severity >= 4:
-            from app.services.email import send_department_notification
+        # Email the department for every confirmed hazard (any severity); safe photos are never emailed
+        if final_intent != "no_civic_hazard_detected" and assigned_dept != "Not Assigned":
+            from app.services.email import send_department_notification, department_alert_emails
             for dept in alert_departments:
-                officials = db.query(User).filter(func.lower(User.department_name) == dept.lower().strip()).all()
-                seen_emails = set()
-                for official in officials:
-                    if not official.email or official.email.lower() in seen_emails:
-                        continue
-                    seen_emails.add(official.email.lower())
+                # department inboxes registered on the Department Emails page (not individual workers)
+                for to_email in department_alert_emails(db, dept):
                     try:
                         args = (
-                            official.email,
+                            to_email,
                             str(new_case.id),
                             new_case.title,
                             master_severity,

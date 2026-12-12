@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef } from "react";
 import { Download, FileText, MapPin } from "lucide-react";
+import type { Map as LeafletMap } from "leaflet";
 import DetectionOverlay, { normalizeBoxes } from "./DetectionOverlay";
 
 type Gps = { lat: number; lon: number; speed_kmh?: number | null };
@@ -67,27 +68,28 @@ export default function VideoReport({ data, videoName, uploadUrl, prettyIntent, 
 
   useEffect(() => {
     if (!hasGps || !mapRef.current) return;
-    let map: any = null;
+    let map: LeafletMap | null = null;
     let cancelled = false;
     (async () => {
       const L = (await import("leaflet")).default;
       if (cancelled || !mapRef.current) return;
-      map = L.map(mapRef.current, { zoomControl: true, attributionControl: true });
+      const m = L.map(mapRef.current, { zoomControl: true, attributionControl: true });
+      map = m;
       L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19,
         attribution: "&copy; OpenStreetMap contributors",
-      }).addTo(map);
-      const line = L.polyline(track.map((p) => [p.lat, p.lon] as [number, number]), { color: "#334155", weight: 4, opacity: 0.7 }).addTo(map);
+      }).addTo(m);
+      const line = L.polyline(track.map((p) => [p.lat, p.lon] as [number, number]), { color: "#334155", weight: 4, opacity: 0.7 }).addTo(m);
       L.circleMarker([track[0].lat, track[0].lon], { radius: 6, color: "#0f172a", fillColor: "#ffffff", fillOpacity: 1 })
         .bindTooltip("Start")
-        .addTo(map);
+        .addTo(m);
       rows.forEach((r, i) => {
         if (!r.gps) return;
         L.circleMarker([r.gps.lat, r.gps.lon], { radius: 8, color: "#ffffff", weight: 2, fillColor: colorOf(r.intent), fillOpacity: 0.95 })
           .bindTooltip(`${i + 1}. ${r.label} · ${formatClock(r.frame_s)}`)
-          .addTo(map);
+          .addTo(m);
       });
-      map.fitBounds(line.getBounds().pad(0.15));
+      m.fitBounds(line.getBounds().pad(0.15));
     })();
     return () => {
       cancelled = true;
@@ -229,7 +231,7 @@ export default function VideoReport({ data, videoName, uploadUrl, prettyIntent, 
       )}
       <p className="mt-2 text-[10px] text-slate-400">
         One row = one sighting (consecutive frames showing the hazard). The same pothole can appear twice if it was lost
-        for more than about a second. "Needs review" = seen in only one checked frame (about one frame per second is checked).
+        for more than about a second. &quot;Needs review&quot; = seen in only one checked frame (about one frame per second is checked).
       </p>
     </section>
   );

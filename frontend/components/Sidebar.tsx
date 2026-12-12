@@ -19,7 +19,8 @@ import {
   Camera,
   Sparkles,
   Cctv,
-  UserPlus
+  UserPlus,
+  Mail
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { useRouter, usePathname } from "next/navigation";
@@ -79,6 +80,7 @@ export default function Sidebar({
           items: [
             { id: "vms", label: "VMS Integrations", icon: Cctv },
             { id: "departments", label: "Departments", icon: Building2 },
+            { id: "department-emails", label: "Department Emails", icon: Mail },
             { id: "users", label: "Staff & Users", icon: Users },
             { id: "reports", label: "SLA Analytics", icon: BarChart3, alertBadge: overdueCount },
             { id: "audit", label: "Audit Ledger", icon: ShieldCheck },

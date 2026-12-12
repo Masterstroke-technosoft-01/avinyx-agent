@@ -474,6 +474,13 @@ export default function MediaOnlyUpload() {
         `Scanned ${data.total_images} images: ${data.alerts_detected} alert(s), ${data.safe_count} safe.`,
         data.alerts_detected > 0 ? "info" : "success"
       );
+      // Register every image with a hazard as a case (like a single upload), one after another,
+      // so it appears in Complaints & Departments and the department inbox is emailed.
+      const hazardItems = (data.results || []).filter((r: { has_hazard?: boolean }) => r.has_hazard);
+      if (hazardItems.length) setScanTelemetry(`Registering ${hazardItems.length} hazard image(s) as cases...`);
+      for (const item of hazardItems) {
+        await handleRegisterBatchItem(item.index);
+      }
     } catch (err: any) {
       clearTimeout(timer1);
       clearTimeout(timer2);

@@ -37,8 +37,8 @@ export default function SuperAdminLoginPage() {
     setIsSubmitting(false);
 
     if (res.ok) {
-      setSuccessMsg("Super Admin authorization verified. Redirecting to Command Center...");
-      setTimeout(() => router.push("/superadmin"), 500);
+      setSuccessMsg("Super Admin authorization verified. Opening Department Emails...");
+      setTimeout(() => router.push("/?tab=emails"), 500);
     } else {
       setErrorMsg(res.error || "Invalid Super Admin credentials.");
     }
