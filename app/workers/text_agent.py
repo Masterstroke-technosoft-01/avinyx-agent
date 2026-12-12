@@ -13,7 +13,7 @@ from app.core.queue import publish_task
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - TEXT_AGENT - %(message)s")
 
 RABBITMQ_URL = "amqp://civic_queue:queue_pass@localhost:5672/?heartbeat=0"
-API_WEBHOOK = "http://127.0.0.1:8000/api/v1/agent-tasks"
+API_WEBHOOK = "http://127.0.0.1:8001/api/v1/agent-tasks"
 
 def classify_text_offline(text: str):
     """

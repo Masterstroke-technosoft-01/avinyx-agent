@@ -83,7 +83,7 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
         // Proxy unreachable
       }
       if (!res && canUseLocalhostFallback()) {
-        res = await fetch("http://localhost:8000/api/v1/cases/feed/public", { cache: "no-store" });
+        res = await fetch("http://localhost:8001/api/v1/cases/feed/public", { cache: "no-store" });
       }
       if (!res) throw new Error("Backend server is unreachable.");
       if (!res.ok) throw new Error(`Server error (${res.status})`);

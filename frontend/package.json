@@ -6,7 +6,7 @@
     "build:css": "node scripts/build-css.mjs",
     "predev": "node scripts/build-css.mjs",
     "dev": "next dev -p 4000",
-    "backend": "python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload",
+    "backend": "python -m uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload",
     "prebuild": "node scripts/build-css.mjs",
     "build": "next build",
     "start": "next start -p 4000",

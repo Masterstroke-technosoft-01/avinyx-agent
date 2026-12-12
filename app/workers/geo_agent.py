@@ -7,7 +7,7 @@ import time
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - GEO_AGENT - %(message)s")
 
 RABBITMQ_URL = "amqp://civic_queue:queue_pass@localhost:5672/?heartbeat=0"
-API_WEBHOOK = "http://127.0.0.1:8000/api/v1/agent-tasks"
+API_WEBHOOK = "http://127.0.0.1:8001/api/v1/agent-tasks"
 
 # Simulated memory for duplicate detection (In production, this would query Postgres or Redis)
 recent_locations = {}

@@ -1,6 +1,6 @@
 # API Specification
 
-All APIs are prefixed with `/api/v1`. Interactive docs: <http://127.0.0.1:8000/docs>.
+All APIs are prefixed with `/api/v1`. Interactive docs: <http://127.0.0.1:8001/docs>.
 The frontend reaches them through the Next.js proxy at `/api/backend/*`.
 
 ## 1. System

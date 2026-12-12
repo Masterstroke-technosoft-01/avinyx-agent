@@ -262,7 +262,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
     } catch {
-      // FastAPI backend on port 8000 is offline; local storage & mock state is seamlessly active
+      // FastAPI backend on port 8001 is offline; local storage & mock state is seamlessly active
     }
   }, []);
 

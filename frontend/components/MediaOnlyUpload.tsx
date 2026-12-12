@@ -27,6 +27,7 @@ import { CivicCase, Department, CasePriority } from "../types";
 import { PUNE_PMC_WARDS } from "../data/wards";
 import CameraCapture from "./CameraCapture";
 import DetectionOverlay, { normalizeBoxes } from "./DetectionOverlay";
+import VideoReport, { VideoReportData } from "./VideoReport";
 import SLABadge, { PriorityBadge, StatusBadge } from "./SLABadge";
 import {
   BackendOfflineError,
@@ -34,9 +35,28 @@ import {
   submitCaseFormData,
 } from "../lib/offlineQueue";
 
-/** Uploads larger than this are rejected before sending (the backend enforces the same limit). */
+/** Uploads larger than this are rejected before sending (the backend enforces the same limits). */
 const MAX_UPLOAD_BYTES = 9 * 1024 * 1024;
+/** Videos have no size limit: the backend analyses 60 frames per minute of video. */
+const uploadLimit = (f: File) => (f.type.startsWith("video/") ? Number.POSITIVE_INFINITY : MAX_UPLOAD_BYTES);
 const ANALYSIS_FAILED_MESSAGE = "Not able to analyze the image. Please try again.";
+
+/** 75.4 -> "1:15" */
+function formatClock(sec: number) {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+const prettyIntent = (i: string) =>
+  i.replace(/^road_hazard_/, "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
+function uploadUrl(u?: string) {
+  if (!u) return "";
+  const v = u.replace(/\\/g, "/").replace(/^\.?\//, "");
+  if (/^https?:\/\//i.test(v)) return v;
+  // upload names keep the user's file name (spaces, #, ?): encode each path segment
+  return "/" + v.split("/").map(encodeURIComponent).join("/");
+}
 
 function formatMB(bytes: number) {
   return (bytes / (1024 * 1024)).toFixed(1) + " MB";
@@ -156,6 +176,15 @@ export default function MediaOnlyUpload() {
   const [scanTelemetry, setScanTelemetry] = useState<string>("");
   const [analyzedCase, setAnalyzedCase] = useState<CivicCase | null>(null);
   const [rawAiResponse, setRawAiResponse] = useState<any>(null);
+  // Live video progress (GET /cases/video-progress/{id}) while the upload request is still running
+  const [videoProgress, setVideoProgress] = useState<{
+    status?: string;
+    done?: number;
+    planned?: number;
+    duration_s?: number | null;
+    elapsed_s?: number;
+    sightings?: { t: number; intents: string[]; image_url?: string; boxes?: any[] }[];
+  } | null>(null);
   // Real AI severity from the backend (dynamic 1-10); falls back to the priority bucket only if missing
   const aiSeverity: number = (() => {
     const s = Number(rawAiResponse?.ai_severity ?? rawAiResponse?.priority);
@@ -198,19 +227,48 @@ export default function MediaOnlyUpload() {
   // Boxes for the current single-image result. Gated on analyzedCase, which every new
   // selection/scan clears, so boxes from a previous photo never land on a new one.
   const isVideoFile = !!selectedFile?.type?.startsWith("video/");
+  // Video results: the backend saves the frame with the strongest evidence as "<video>_keyframe.jpg";
+  // the boxes it returns belong to that frame, so they are drawn on the key frame (never on the video).
+  const keyFrameUrl: string | null = (() => {
+    if (!analyzedCase || !isVideoFile) return null;
+    const att = (rawAiResponse?.attachments || []).find(
+      (a: { file_url?: string; media_type?: string }) =>
+        a?.media_type === "image" && /_keyframe\.jpg$/i.test(String(a?.file_url || ""))
+    );
+    return att ? uploadUrl(String(att.file_url)) : null;
+  })();
+  const videoAnalysis: (VideoReportData & {
+    votes?: Record<string, number>;
+    key_frame_s?: number;
+    required_agreement?: number;
+  }) | null = analyzedCase && isVideoFile ? rawAiResponse?.video_analysis ?? null : null;
+  const resultImageUrl = isVideoFile ? keyFrameUrl : previewUrl;
+  const videoSummaryText = videoAnalysis
+    ? "Video analysed: " +
+      String(videoAnalysis.frames_analyzed ?? 0) +
+      " frames" +
+      (videoAnalysis.duration_s ? " from " + String(videoAnalysis.duration_s) + "s" : "") +
+      (keyFrameUrl && typeof videoAnalysis.key_frame_s === "number"
+        ? " · key frame shown at " + String(videoAnalysis.key_frame_s) + "s"
+        : "")
+    : "";
   const detectionBoxes =
-    analyzedCase && !isVideoFile ? normalizeBoxes(rawAiResponse?.bounding_boxes) : [];
+    analyzedCase && resultImageUrl ? normalizeBoxes(rawAiResponse?.bounding_boxes) : [];
   const aiIntent: string = rawAiResponse?.ai_intent || rawAiResponse?.intent || "";
   const showSceneLevelNote =
     !!analyzedCase &&
     !isScanning &&
-    !isVideoFile &&
+    (!isVideoFile || !!keyFrameUrl) &&
     !!previewUrl &&
     batchPreviews.length === 0 &&
     !!rawAiResponse &&
     detectionBoxes.length === 0 &&
     !!aiIntent &&
     !/no_civic_hazard|safe|normal/i.test(aiIntent);
+
+  const isSafeResult =
+    /no_civic_hazard|no_hazard/i.test(aiIntent) ||
+    String(analyzedCase?.department) === "Not Assigned";
 
   const [filingBatchIndex, setFilingBatchIndex] = useState<number | null>(null);
   const [filedBatchCases, setFiledBatchCases] = useState<Record<number, string>>({});
@@ -230,12 +288,12 @@ export default function MediaOnlyUpload() {
     const incoming = Array.from(fileList);
     if (incoming.length === 0) return;
 
-    const oversized = incoming.filter((f) => f.size > MAX_UPLOAD_BYTES);
+    const oversized = incoming.filter((f) => f.size > uploadLimit(f));
     if (oversized.length > 0) {
       setErrorMessage(
         oversized.length === 1
-          ? `"${oversized[0].name}" is ${formatMB(oversized[0].size)}. Files must be 9 MB or smaller.`
-          : `${oversized.length} files are larger than 9 MB. Files must be 9 MB or smaller.`
+          ? `"${oversized[0].name}" is ${formatMB(oversized[0].size)}. Photos must be 9 MB or smaller.`
+          : `${oversized.length} photos are larger than 9 MB. Photos must be 9 MB or smaller.`
       );
       return;
     }
@@ -394,7 +452,7 @@ export default function MediaOnlyUpload() {
       }
 
       if (!data && canUseLocalhostFallback()) {
-        const directRes = await fetch("http://localhost:8000/api/v1/cases/analyze-batch", {
+        const directRes = await fetch("http://localhost:8001/api/v1/cases/analyze-batch", {
           method: "POST",
           body: formData,
         });
@@ -464,23 +522,33 @@ export default function MediaOnlyUpload() {
 
     // Multi-step animated telemetry
     setScanStep(1);
-    setScanTelemetry("Sending media snapshot to FastAPI endpoint /api/v1/cases/media-only...");
+    const isVideoUpload = selectedFile.type.startsWith("video/");
+    setScanTelemetry(
+      isVideoUpload
+        ? "Uploading video: 1 frame per second is checked; hazards appear below as soon as they are found..."
+        : "Sending media snapshot to FastAPI endpoint /api/v1/cases/media-only..."
+    );
 
     const timer1 = setTimeout(() => {
+      if (isVideoUpload) return;
       setScanStep(2);
       setScanTelemetry("Civic Vision AI: Segmenting spatial hazard regions & detecting object classes...");
     }, 600);
 
     const timer2 = setTimeout(() => {
+      if (isVideoUpload) return;
       setScanStep(3);
       setScanTelemetry("Multi-Agent Validation: Evaluating severity matrix, risk urgency & departmental jurisdiction...");
     }, 1300);
 
     const timer3 = setTimeout(() => {
+      if (isVideoUpload) return;
       setScanStep(4);
       setScanTelemetry("Municipal Dispatch: Writing audit record & allocating SLA timeline...");
     }, 2000);
 
+    setVideoProgress(null);
+    let progressTimer: ReturnType<typeof setInterval> | null = null;
     try {
       const formData = new FormData();
       formData.append("file", selectedFile);
@@ -489,8 +557,28 @@ export default function MediaOnlyUpload() {
       if (longitude) formData.append("longitude", String(longitude));
       formData.append("notify_me_via", notifyPreference);
 
+      if (isVideoUpload) {
+        const progressId =
+          typeof crypto !== "undefined" && "randomUUID" in crypto
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        formData.append("progress_id", progressId);
+        // Older backends ignore progress_id and return 404 here: polling then just shows nothing.
+        progressTimer = setInterval(async () => {
+          try {
+            const r = await fetch(`/api/backend/cases/video-progress/${encodeURIComponent(progressId)}`, { cache: "no-store" });
+            if (!r.ok) return;
+            const d = await r.json();
+            if (d && d.status && d.status !== "waiting") setVideoProgress(d);
+          } catch {
+            /* keep polling */
+          }
+        }, 1500);
+      }
+
       // No offline queue and no local simulation: a result is only ever shown when the backend analysed the photo.
       const backendData = await submitCaseFormData("/cases/media-only", formData);
+      if (progressTimer) clearInterval(progressTimer);
 
       clearTimeout(timer1);
       clearTimeout(timer2);
@@ -507,6 +595,8 @@ export default function MediaOnlyUpload() {
       console.error("AI Vision submission failed:", err);
       setErrorMessage(analysisErrorMessage(err));
     } finally {
+      if (progressTimer) clearInterval(progressTimer);
+      setVideoProgress(null);
       setIsScanning(false);
     }
   };
@@ -667,8 +757,8 @@ export default function MediaOnlyUpload() {
               <div className="space-y-2">
                 <div className="rounded-lg border border-slate-200 overflow-hidden">
                   <DetectionOverlay
-                    src={previewUrl}
-                    alt="Hazard snapshot with AI detections"
+                    src={resultImageUrl || previewUrl}
+                    alt={isVideoFile ? "Video key frame with AI detections" : "Hazard snapshot with AI detections"}
                     boxes={detectionBoxes}
                     maxHeightClass="max-h-80 sm:max-h-96"
                   />
@@ -690,11 +780,22 @@ export default function MediaOnlyUpload() {
               </div>
             ) : (
               <div className="relative rounded-lg overflow-hidden border border-slate-200 bg-slate-900 group">
-                <img
-                  src={previewUrl}
-                  alt="Hazard Snapshot Preview"
-                  className="w-full h-64 sm:h-72 object-cover"
-                />
+                {isVideoFile && !keyFrameUrl ? (
+                  <video
+                    src={previewUrl}
+                    controls={!isScanning}
+                    muted
+                    playsInline
+                    preload="metadata"
+                    className="w-full h-64 sm:h-72 object-contain bg-black"
+                  />
+                ) : (
+                  <img
+                    src={(isVideoFile ? keyFrameUrl : null) || previewUrl}
+                    alt={isVideoFile ? "Video key frame" : "Hazard Snapshot Preview"}
+                    className="w-full h-64 sm:h-72 object-cover"
+                  />
+                )}
 
                 {/* Animated Laser Scanning Beam when actively analyzing */}
                 {isScanning && (
@@ -707,8 +808,8 @@ export default function MediaOnlyUpload() {
                   </div>
                 )}
 
-                {/* Media Meta Pill */}
-                <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between bg-slate-950/70 backdrop-blur-xs px-3 py-1.5 rounded text-white text-xs">
+                {/* Media Meta Pill (top for videos so it does not cover the player controls) */}
+                <div className={`absolute ${isVideoFile && !keyFrameUrl ? "top-2" : "bottom-2"} left-2 right-2 flex items-center justify-between bg-slate-950/70 backdrop-blur-xs px-3 py-1.5 rounded text-white text-xs`}>
                   <div className="flex items-center gap-1.5 truncate">
                     <FileImage className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                     <span className="truncate font-mono text-[11px]">
@@ -723,6 +824,153 @@ export default function MediaOnlyUpload() {
                   </button>
                 </div>
               </div>
+            )}
+
+            {isScanning && videoProgress && (
+              <div className="mt-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 space-y-2 text-[11px] text-slate-700">
+                {(() => {
+                  const done = videoProgress.done || 0;
+                  const planned = videoProgress.planned || 0;
+                  const pct = planned > 0 ? Math.min(100, Math.round((done / planned) * 100)) : 0;
+                  const el = videoProgress.elapsed_s || 0;
+                  const eta = done > 0 && planned > done ? Math.round((el / done) * (planned - done)) : null;
+                  return (
+                    <>
+                      <div className="flex items-center justify-between font-semibold">
+                        <span>
+                          Analysing video: {done}/{planned} frames ({pct}%)
+                        </span>
+                        <span className="font-mono text-slate-500">
+                          {formatClock(el)} elapsed{eta !== null ? ` · ~${formatClock(eta)} left` : ""}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded bg-blue-100 overflow-hidden">
+                        <div className="h-full bg-blue-600 transition-all" style={{ width: `${pct}%` }} />
+                      </div>
+                    </>
+                  );
+                })()}
+                {videoProgress.sightings && videoProgress.sightings.length > 0 ? (
+                  <>
+                    <p className="font-semibold">
+                      Found so far ({videoProgress.sightings.length}) — not final until the whole video is checked:
+                    </p>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 max-h-60 overflow-y-auto pr-1">
+                      {videoProgress.sightings.map((s, idx) => (
+                        <figure key={idx} className="rounded border border-slate-200 overflow-hidden bg-white">
+                          {s.image_url ? (
+                            <DetectionOverlay
+                              src={uploadUrl(s.image_url)}
+                              alt={`${s.intents.map(prettyIntent).join(", ")} at ${formatClock(s.t)}`}
+                              boxes={normalizeBoxes(s.boxes)}
+                              compact
+                              maxHeightClass="max-h-24"
+                            />
+                          ) : null}
+                          <figcaption className="px-1 py-0.5 text-[10px] leading-tight">
+                            {s.intents.map(prettyIntent).join(", ")} · {formatClock(s.t)}
+                          </figcaption>
+                        </figure>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-slate-500">No hazard found yet.</p>
+                )}
+              </div>
+            )}
+
+            {videoAnalysis && !isScanning && (
+              <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-700">
+                  <Info className="w-3.5 h-3.5 shrink-0 text-blue-600" />
+                  <span>{videoSummaryText}</span>
+                </div>
+                {videoAnalysis.votes && Object.keys(videoAnalysis.votes).length > 0 ? (
+                  <ul className="flex flex-wrap gap-1.5">
+                    {Object.entries(videoAnalysis.votes)
+                      .sort((a, b) => b[1] - a[1])
+                      .map(([intent, n]) => {
+                        const confirmed = n >= (videoAnalysis.required_agreement ?? 2);
+                        return (
+                          <li
+                            key={intent}
+                            className={`px-2 py-0.5 rounded border font-mono ${
+                              confirmed
+                                ? "border-red-200 bg-red-50 text-red-700"
+                                : "border-slate-200 bg-white text-slate-500"
+                            }`}
+                          >
+                            {intent.replace(/_/g, " ")}: {n}/{videoAnalysis.frames_analyzed} frames
+                            {confirmed ? "" : " (not confirmed)"}
+                          </li>
+                        );
+                      })}
+                  </ul>
+                ) : (
+                  <p>No hazard seen in any analysed frame.</p>
+                )}
+              </div>
+            )}
+
+            {videoAnalysis?.events && videoAnalysis.events.length > 0 && !isScanning && (
+              <div className="mt-2 rounded-md border border-slate-200 bg-white px-3 py-2 space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="font-semibold text-slate-700">Hazard sightings in this video:</span>
+                  {Object.entries(videoAnalysis.event_counts || {})
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([intent, c]) => (
+                      <span key={intent} className="px-2 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-800 font-semibold">
+                        {prettyIntent(intent)}: {c}
+                      </span>
+                    ))}
+                </div>
+                <p className="text-[10px] text-slate-500">
+                  One sighting = consecutive frames showing the hazard. The same pothole can be counted twice if it
+                  is lost for more than about a second.
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[28rem] overflow-y-auto pr-1">
+                  {(() => {
+                    const seen: Record<string, number> = {};
+                    return videoAnalysis.events.map((ev, idx) => {
+                      seen[ev.intent] = (seen[ev.intent] || 0) + 1;
+                      const label = `${prettyIntent(ev.intent)} #${seen[ev.intent]}`;
+                      return (
+                        <figure key={idx} className="rounded border border-slate-200 overflow-hidden bg-slate-50">
+                          {ev.image_url ? (
+                            <DetectionOverlay
+                              src={uploadUrl(ev.image_url)}
+                              alt={`${label} at ${formatClock(ev.frame_s)}`}
+                              boxes={normalizeBoxes(ev.boxes)}
+                              compact
+                              maxHeightClass="max-h-32"
+                            />
+                          ) : (
+                            <div className="h-20 flex items-center justify-center text-[10px] text-slate-400">no image</div>
+                          )}
+                          <figcaption className="px-1.5 py-1 text-[10px] leading-tight text-slate-700">
+                            <span className="font-semibold">{label}</span> · {formatClock(ev.frame_s)}
+                            <span className="text-slate-500">
+                              {" "}({ev.frames} frame{ev.frames === 1 ? "" : "s"}
+                              {ev.confirmed === false ? ", not confirmed" : ""})
+                            </span>
+                          </figcaption>
+                        </figure>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+            )}
+
+            {videoAnalysis && !isScanning && (
+              <VideoReport
+                data={videoAnalysis}
+                videoName={selectedFile?.name || "video"}
+                uploadUrl={uploadUrl}
+                prettyIntent={prettyIntent}
+                formatClock={formatClock}
+              />
             )}
 
             {showSceneLevelNote && (
@@ -1104,7 +1352,9 @@ export default function MediaOnlyUpload() {
                   </span>
                   <span className="font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-blue-600" />
-                    {analyzedCase.title.includes("MULTI-HAZARD")
+                    {isSafeResult
+                      ? "Not Assigned"
+                      : analyzedCase.title.includes("MULTI-HAZARD")
                       ? `${analyzedCase.department} & Water Supply`
                       : analyzedCase.department}
                   </span>
@@ -1116,7 +1366,11 @@ export default function MediaOnlyUpload() {
                   </span>
                   <span className="font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5 text-slate-600" />
-                    {analyzedCase.priority === "Emergency" ? "< 24 Hours SLA" : "< 72 Hours SLA"}
+                    {isSafeResult
+                      ? "No dispatch needed"
+                      : analyzedCase.priority === "Emergency"
+                      ? "< 24 Hours SLA"
+                      : "< 72 Hours SLA"}
                   </span>
                 </div>
 

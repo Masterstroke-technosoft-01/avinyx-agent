@@ -188,7 +188,7 @@ async function parseErrorDetail(res: Response): Promise<string | null> {
 
 /**
  * Posts a FormData payload to FastAPI via the Next.js `/api/backend` proxy,
- * falling back to direct `localhost:8000` only when running locally.
+ * falling back to direct `localhost:8001` only when running locally.
  * Throws `BackendOfflineError` if offline or backend is unreachable.
  */
 export async function submitCaseFormData<T = Record<string, unknown>>(
@@ -201,7 +201,7 @@ export async function submitCaseFormData<T = Record<string, unknown>>(
 
   const urls = [`/api/backend${endpoint}`];
   if (canUseLocalhostFallback()) {
-    urls.push(`http://localhost:8000/api/v1${endpoint}`);
+    urls.push(`http://localhost:8001/api/v1${endpoint}`);
   }
 
   let sawNetworkOrGatewayFailure = false;

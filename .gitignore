@@ -23,3 +23,7 @@ alembic.ini
 /app/models/weights/backup_pre_kaggle/
 
 /data/cctv_flood_baseline.json*
+
+# SigLIP weights >100 MB (GitHub limit) and local deploy backups
+app/models/weights/*_siglip_best.pt
+app/backup_*/

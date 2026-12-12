@@ -6,12 +6,12 @@ A production-ready, autonomous, multi-agent civic case management and grievance 
 
 ## 🚀 Quick Start Commands
 
-### 1. Start the Backend Server (FastAPI — Port 8000)
+### 1. Start the Backend Server (FastAPI — Port 8001)
 From the project root (`D:\Civic_System_agent`), run any of the following:
 
 ```powershell
 # Recommended (uses project virtual environment)
-.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --reload
+.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8001 --reload
 ```
 
 Or use the helper scripts in the project root (with `.venv` activated):
@@ -21,8 +21,8 @@ Or use the helper scripts in the project root (with `.venv` activated):
 start-backend.bat
 ```
 
-* **Swagger API Documentation:** [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
-* **ReDoc API Documentation:** [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc)
+* **Swagger API Documentation:** [http://127.0.0.1:8001/docs](http://127.0.0.1:8001/docs)
+* **ReDoc API Documentation:** [http://127.0.0.1:8001/redoc](http://127.0.0.1:8001/redoc)
 
 ---
 
@@ -52,7 +52,7 @@ npm run lint    # Run ESLint checks
 ### 3. Docker & Database Setup
 
 #### A. Start Infrastructure Services (Optional Docker)
-Starts PostgreSQL (`5433:5432`), RabbitMQ (`5672`, management UI on `15672`), and the FastAPI service (`8000`):
+Starts PostgreSQL (`5433:5432`), RabbitMQ (`5672`, management UI on `15672`), and the FastAPI service (`8001`):
 ```powershell
 docker-compose up -d
 ```

@@ -37,6 +37,79 @@ def get_unified_civic_model():
             _unified_civic_model = False
     return _unified_civic_model if _unified_civic_model else None
 
+# Live progress of video uploads, read by GET /cases/video-progress/{id} while the upload request is still running.
+import threading as _threading
+VIDEO_PROGRESS: Dict[str, Dict[str, Any]] = {}
+_VIDEO_PROGRESS_LOCK = _threading.Lock()
+
+
+def set_video_progress(pid: Optional[str], **kw) -> None:
+    if not pid:
+        return
+    import time as _t
+    with _VIDEO_PROGRESS_LOCK:
+        now = _t.time()
+        for k in [k for k, v in VIDEO_PROGRESS.items() if now - v.get("_ts", now) > 3600]:
+            VIDEO_PROGRESS.pop(k, None)  # forget uploads older than 1 h
+        d = VIDEO_PROGRESS.setdefault(pid, {"sightings": []})
+        d.update(kw)
+        d["_ts"] = now
+
+
+def get_video_progress(pid: str) -> Optional[Dict[str, Any]]:
+    with _VIDEO_PROGRESS_LOCK:
+        d = VIDEO_PROGRESS.get(pid)
+        return None if d is None else {k: (list(v) if isinstance(v, list) else v) for k, v in d.items() if k != "_ts"}
+
+
+# Flood outline (scripts/kaggle/water_seg_v3, YOLOv8s-seg "water"): only DRAWS the flooded area of an already confirmed
+# flood; it never decides whether there is a flood. Missing model -> the previous fixed flood box is kept.
+FLOOD_OUTLINE_CONF = 0.25
+FLOOD_OUTLINE_MIN_AREA = 0.02   # water regions smaller than 2% of the photo are not drawn
+_flood_outline_model = None
+
+
+def get_flood_outline_model():
+    global _flood_outline_model
+    if _flood_outline_model is None:
+        path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "models", "weights", "water_seg_v3_best.pt"))
+        try:
+            from ultralytics import YOLO
+            _flood_outline_model = YOLO(path) if os.path.exists(path) else False
+        except Exception as ex:
+            logger.warning(f"Flood outline model failed to load: {ex}")
+            _flood_outline_model = False
+    return _flood_outline_model or None
+
+
+def flood_outline_boxes(img) -> List[Dict[str, Any]]:
+    """Water regions as boxes + outline polygons (normalised), largest first."""
+    m = get_flood_outline_model()
+    if m is None or img is None:
+        return []
+    r = m.predict(img, conf=FLOOD_OUTLINE_CONF, imgsz=640, verbose=False)[0]
+    if r.masks is None:
+        return []
+    h, w = img.shape[:2]
+    mk = (r.masks.data.sum(0).cpu().numpy() > 0).astype(np.uint8)
+    mk = cv2.resize(mk, (w, h), interpolation=cv2.INTER_NEAREST)
+    conf = round(float(max(r.boxes.conf.tolist())), 2)
+    cs, _ = cv2.findContours(mk, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    out = []
+    for c in sorted(cs, key=cv2.contourArea, reverse=True)[:4]:
+        if cv2.contourArea(c) < FLOOD_OUTLINE_MIN_AREA * h * w:
+            continue
+        c = cv2.approxPolyDP(c, 0.004 * (h + w), True).reshape(-1, 2)
+        if len(c) < 3:
+            continue
+        x, y, bw, bh = cv2.boundingRect(c)
+        out.append({"label": "Flooded Area", "confidence": conf,
+                    "bbox": [round(x / w, 4), round(y / h, 4), round((x + bw) / w, 4), round((y + bh) / h, 4)],
+                    "polygon": [[round(float(px) / w, 4), round(float(py) / h, 4)] for px, py in c],
+                    "color": "#3b82f6", "kind": "zone", "department": "Water Drainage"})
+    return out
+
+
 # CCTV only: both street-trained flood classifiers must agree before flooding is reported without the other models
 CCTV_FLOOD_V5_CONF = 0.75
 CCTV_FLOOD_V6_CONF = 0.90
@@ -212,18 +285,143 @@ class CivicHazardOrchestrator:
         }
 
     def analyze_media(self, path: str, text: str = "", source: str = "citizen",
-                      camera_id: Optional[str] = None) -> Dict[str, Any]:
+                      camera_id: Optional[str] = None, progress_id: Optional[str] = None) -> Dict[str, Any]:
         """Single entry point: images go straight to the agents, videos are analysed frame by frame.
         source="cctv" applies the stricter CCTV evidence rules (citizen uploads are unaffected)."""
         from app.services.image_io import VIDEO_EXTS
         if path and os.path.splitext(path)[1].lower() in VIDEO_EXTS:
-            return self.analyze_video(path, text, source=source, camera_id=camera_id)
+            return self.analyze_video(path, text, source=source, camera_id=camera_id, progress_id=progress_id)
         return self.dispatch_and_orchestrate(path, text, source=source, camera_id=camera_id)
+
+    @staticmethod
+    def _apply_siglip_garbage(hazards: List[HazardEvaluation], context: Dict[str, Any]) -> List[HazardEvaluation]:
+        """Garbage = (YOLO / colour garbage AND SigLIP >= GARBAGE_SIGLIP_AGREE) or SigLIP >= GARBAGE_SIGLIP_ALONE.
+        Without the SigLIP model the YOLO result is kept unchanged (backup)."""
+        try:
+            from app.services.agents.sanitation_agent import get_siglip_garbage_model, GARBAGE_SIGLIP_AGREE, GARBAGE_SIGLIP_ALONE
+            m = get_siglip_garbage_model()
+            if m is None or context.get("img") is None:
+                return hazards
+            r = m(context["img"])[0]
+            p = float(r.probs.data[next(i for i, n in r.names.items() if n == "garbage")])
+        except Exception as ex:
+            logger.error(f"SigLIP garbage check failed: {ex}")
+            return hazards
+        context["siglip_garbage_prob"] = round(p, 4)
+        garbage = [h for h in hazards if h.agent_id == "sanitation_agent"]
+        if garbage and p < GARBAGE_SIGLIP_AGREE:
+            logger.info(f"Garbage rejected by SigLIP verifier ({p:.2f})")
+            return [h for h in hazards if h.agent_id != "sanitation_agent"]
+        for h in garbage:
+            h.tags = list(h.tags) + ["siglip_verified_garbage"]
+            h.details = {**(h.details or {}), "siglip_garbage_prob": round(p, 3)}
+        if not garbage and p >= GARBAGE_SIGLIP_ALONE:
+            hazards = hazards + [HazardEvaluation(
+                agent_id="sanitation_agent",
+                detected=True,
+                intent="sanitation_waste_overflow",
+                department="Solid Waste & Sanitation",
+                severity=6,
+                confidence=round(p, 2),
+                tags=["waste_overflow", "garbage_dump", "siglip_verified_garbage"],
+                description=f"SigLIP vision model detected solid waste / garbage accumulation ({p:.1%} confidence).",
+                is_emergency=False,
+                details={"siglip_garbage_prob": round(p, 3)},
+            )]
+        return hazards
+
+    @staticmethod
+    def _apply_siglip_fire_veto(hazards: List[HazardEvaluation], context: Dict[str, Any]) -> List[HazardEvaluation]:
+        """Citizen photos only: fire / smoke is kept only if SigLIP fire+smoke probability >= FIRE_SIGLIP_CONF."""
+        if not any(h.intent == "hazardous_emergency" for h in hazards):
+            return hazards
+        try:
+            from app.services.agents.fire_agent import get_siglip_fire_model, FIRE_SIGLIP_CONF
+            m = get_siglip_fire_model()
+            if m is None or context.get("img") is None:
+                return hazards
+            r = m(context["img"])[0]
+            p = sum(float(r.probs.data[i]) for i, n in r.names.items() if n in ("fire", "smoke"))
+        except Exception as ex:
+            logger.error(f"SigLIP fire veto failed: {ex}")
+            return hazards
+        context["siglip_fire_prob"] = round(p, 4)
+        if p >= FIRE_SIGLIP_CONF:
+            for h in hazards:
+                if h.intent == "hazardous_emergency":
+                    h.tags = list(h.tags) + ["siglip_verified_fire"]
+                    h.details = {**(h.details or {}), "siglip_fire_prob": round(p, 3)}
+            return hazards
+        logger.info(f"Fire vetoed by SigLIP ({p:.2f})")
+        return [h for h in hazards if h.intent != "hazardous_emergency"]
+
+    @staticmethod
+    def _apply_siglip_burst(hazards: List[HazardEvaluation], context: Dict[str, Any]) -> List[HazardEvaluation]:
+        """Citizen photos: pipeline burst = SigLIP burst probability >= BURST_SIGLIP_CONF (plume / cone rule alone is
+        not enough; SigLIP that sure adds it on its own). Without the SigLIP model the rule result is kept (backup)."""
+        try:
+            from app.services.agents.water_drainage_agent import get_siglip_burst_model, BURST_SIGLIP_CONF
+            m = get_siglip_burst_model()
+            if m is None or context.get("img") is None:
+                return hazards
+            r = m(context["img"])[0]
+            p = float(r.probs.data[next(i for i, n in r.names.items() if n == "burst")])
+        except Exception as ex:
+            logger.error(f"SigLIP burst check failed: {ex}")
+            return hazards
+        context["siglip_burst_prob"] = round(p, 4)
+        burst = [h for h in hazards if h.intent == "pipeline_burst_drainage"]
+        if p < BURST_SIGLIP_CONF:
+            if burst:
+                logger.info(f"Pipeline burst rejected by SigLIP ({p:.2f})")
+            return [h for h in hazards if h.intent != "pipeline_burst_drainage"]
+        for h in burst:
+            h.tags = list(h.tags) + ["siglip_verified_burst"]
+            h.details = {**(h.details or {}), "siglip_burst_prob": round(p, 3)}
+        if not burst:
+            hazards = hazards + [HazardEvaluation(
+                agent_id="water_drainage_agent",
+                detected=True,
+                intent="pipeline_burst_drainage",
+                department="Water Supply",
+                severity=9,
+                confidence=round(p, 2),
+                tags=["pipeline_burst", "water_geyser_hazard", "siglip_verified_burst"],
+                description=f"SigLIP vision model detected a burst water pipe / water gushing from the ground ({p:.1%} confidence).",
+                is_emergency=True,
+                details={"siglip_burst_prob": round(p, 3)},
+            )]
+        return hazards
+
+    @staticmethod
+    def _apply_siglip_manhole_veto(hazards: List[HazardEvaluation], context: Dict[str, Any]) -> List[HazardEvaluation]:
+        """Citizen photos only: an open manhole is kept only if SigLIP open-manhole probability >= MANHOLE_SIGLIP_CONF."""
+        if not any(h.intent == "open_manhole_hazard" for h in hazards):
+            return hazards
+        try:
+            from app.services.agents.water_drainage_agent import get_siglip_manhole_model, MANHOLE_SIGLIP_CONF
+            m = get_siglip_manhole_model()
+            if m is None or context.get("img") is None:
+                return hazards
+            r = m(context["img"])[0]
+            p = float(r.probs.data[next(i for i, n in r.names.items() if n == "open_manhole")])
+        except Exception as ex:
+            logger.error(f"SigLIP manhole veto failed: {ex}")
+            return hazards
+        context["siglip_manhole_prob"] = round(p, 4)
+        if p >= MANHOLE_SIGLIP_CONF:
+            for h in hazards:
+                if h.intent == "open_manhole_hazard":
+                    h.tags = list(h.tags) + ["siglip_verified_manhole"]
+                    h.details = {**(h.details or {}), "siglip_manhole_prob": round(p, 3)}
+            return hazards
+        logger.info(f"Open manhole vetoed by SigLIP ({p:.2f})")
+        return [h for h in hazards if h.intent != "open_manhole_hazard"]
 
     @staticmethod
     def _add_average_flood(hazards: List[HazardEvaluation], context: Dict[str, Any]) -> None:
         """Citizen photos: the main flood classifier alone must not block a flood the other classifiers see together."""
-        if any(h.intent in ("water_drainage_issue", "pipeline_burst_drainage") for h in hazards):
+        if any(h.intent == "water_drainage_issue" for h in hazards):  # a burst alone does not block the flood check
             return
         try:
             from app.services.agents.water_drainage_agent import average_flood_prob
@@ -318,8 +516,10 @@ class CivicHazardOrchestrator:
                 det_box = max([float(b.get("confidence", 0) or 0) for b in d.get("boxes", [])
                                if isinstance(b, dict) and b.get("label") == "Garbage / Waste"] or [0.0])
                 # thresholds tuned on datasets/cctv_test: keeps 65/86 true garbage, 1/26 false alarm
+                # SigLIP garbage verifier sure on its own (GARBAGE_SIGLIP_ALONE) also counts as strong evidence
+                siglip_sure = float(d.get("siglip_garbage_prob", 0) or 0) >= 0.874
                 if not (det_box >= 0.5 or (det_box >= 0.35 and probs.get("garbage", 0) >= 0.6)
-                        or (probs.get("garbage", 0) >= 0.85 and not is_ir)):
+                        or (probs.get("garbage", 0) >= 0.85 and not is_ir) or siglip_sure):
                     reason = "weak garbage evidence on CCTV"
             elif h.intent == "open_manhole_hazard":
                 if not (best_box >= 0.6 and probs.get("manhole", 0) >= 0.2):
@@ -336,99 +536,414 @@ class CivicHazardOrchestrator:
             kept.append(h)
         return kept
 
-    def analyze_video(self, video_path: str, text: str = "", n_frames: int = 5, min_agree: int = 3,
-                      source: str = "citizen", camera_id: Optional[str] = None) -> Dict[str, Any]:
-        """
-        Sample `n_frames` frames spread across the video (10%..90%), run the full multi-agent pipeline on each,
-        and require `min_agree` frames to agree on the same hazard before auto-alerting.
-        The frame with the strongest evidence for the winning hazard is saved as `<video>_keyframe.jpg`.
-        """
-        import tempfile
-        from collections import Counter
+    # ---- video upload: any length, VIDEO_FRAMES_PER_MIN frames per minute of video, every hazard voted separately
+    VIDEO_FRAMES_PER_MIN = 60    # 1 frame/s; ~1.7 s CPU per frame -> a 1-min video takes ~1.5-2 min to analyse
+    VIDEO_MIN_FRAMES = 3
+    VIDEO_AGREE_SECONDS = 1.0    # a hazard must be seen across ~1 s of video (>= 2 frames) to count as confirmed
+    VIDEO_MAX_EVENT_IMAGES = 60  # sighting thumbnails saved per video
+    # Two-stage check: every frame gets the cheap unified classifier + pothole detector (~0.15 s); the full
+    # multi-agent pipeline (~1.7 s) only runs on frames they flag, plus one safety-net frame every VIDEO_FULL_EVERY_S.
+    VIDEO_PRESCREEN = True
+    VIDEO_PRESCREEN_NORMAL = 0.70  # unified top class "normal" at least this sure + no pothole box -> frame skipped
+    VIDEO_REUSE_S = 5.0            # unified still sees the same hazard class as the last full frame, whose hazards were
+                                   # all already seen in >= 2 full checks -> reuse that result for up to 5 s
+    # (picked on the test videos: full checks 73% -> 40% of frames, no confirmed hazard gained or lost)
+    VIDEO_FULL_EVERY_S = 10.0
+    # Near-identical frames (parked phone, CCTV): reuse the last full result instead of re-checking.
+    VIDEO_SAME_FRAME_CHANGED = 0.01  # < 1% of pixels (128x72 grey thumbnail) changed by > 12 grey levels = same frame.
+                                     # Moving traffic on a fixed CCTV camera changes ~4-5%, a truly static scene 0%.
+    VIDEO_MAX_LIVE_SIGHTINGS = 60
+    VIDEO_BLANK_STD = 6.0          # black / flat-colour frames (intros, fades): skipped - the manhole check fired on them
 
+    @staticmethod
+    def _iter_video_frames(video_path: str, per_min: float, min_frames: int):
+        """Stream evenly spaced frames (per_min per minute of video, >= min_frames) as (time_s, frame).
+        Sequential grab/retrieve: no seeking, nothing held in memory, works when the container reports no frame count.
+        First yield is ("meta", (duration_s, n_planned))."""
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
-            return self.dispatch_and_orchestrate(video_path, text, source=source, camera_id=camera_id)  # -> standard "corrupt file" result
-        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            yield "meta", (None, 0)
+            return
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
-
-        frames: List[np.ndarray] = []
-        if total > 0:
-            ratios = [0.1 + 0.8 * i / max(1, n_frames - 1) for i in range(n_frames)]
-            for idx in sorted({min(total - 1, max(0, int(total * r))) for r in ratios}):
-                cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
-                ok, fr = cap.read()
+        if not (0 < fps < 240):
+            fps = 25.0
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if total <= 0:  # some phone / webm files report 0: count by grabbing (no decode)
+            while cap.grab():
+                total += 1
+            cap.release()
+            cap = cv2.VideoCapture(video_path)
+        if total <= 0:
+            cap.release()
+            yield "meta", (None, 0)
+            return
+        duration = total / fps
+        n = int(max(min_frames, round(duration / 60.0 * per_min)))
+        n = min(n, total)
+        want = sorted({min(total - 1, int(total * (i + 0.5) / n)) for i in range(n)})
+        yield "meta", (round(duration, 1), len(want))
+        wi, i = 0, 0
+        while wi < len(want) and cap.grab():
+            if i == want[wi]:
+                ok, fr = cap.retrieve()
+                wi += 1
                 if ok and fr is not None:
-                    frames.append(fr)
-        if not frames:
-            # Some containers report 0 frames: read sequentially and keep evenly spaced frames
-            allf = []
-            while len(allf) < 3000:
-                ok, fr = cap.read()
-                if not ok:
-                    break
-                allf.append(fr)
-            if allf:
-                step = max(1, len(allf) // n_frames)
-                frames = allf[step // 2::step][:n_frames]
+                    h, w = fr.shape[:2]
+                    if max(h, w) > 1920:  # 4K phone video: 1080p is plenty for the detectors
+                        s = 1920.0 / max(h, w)
+                        fr = cv2.resize(fr, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA)
+                    yield round(i / fps, 2), fr
+            i += 1
         cap.release()
-        if not frames:
-            return self.dispatch_and_orchestrate(video_path, text, source=source, camera_id=camera_id)
 
+    def analyze_video(self, video_path: str, text: str = "", frames_per_min: Optional[float] = None, min_agree: Optional[int] = None,
+                      source: str = "citizen", camera_id: Optional[str] = None,
+                      progress_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Video of any length: VIDEO_FRAMES_PER_MIN frames per minute (spread over the whole clip, >= 3 frames) each go
+        through the full multi-agent pipeline. Frames are streamed to a temp folder, never all held in memory.
+        Every hazard is voted on separately:
+          * confirmed   - seen in >= max(2, frames in VIDEO_AGREE_SECONDS) frames (all frames for 1-2 frame clips).
+                          Short events (burst pipe, a pothole passing under a dashcam) only show for a second or two.
+          * strong      - seen in >= max(3, 30% of frames): frame agreement counts as the second confirmation.
+        All confirmed hazards are reported (multi-hazard video). The key frame is the frame that shows the most
+        confirmed hazards (ties: highest severity); it is saved as `<video>_keyframe.jpg` and its boxes are returned.
+        """
+        import shutil
+        import tempfile
+        import time as _time
+        from collections import Counter
+
+        rate = float(frames_per_min or self.VIDEO_FRAMES_PER_MIN)
+        t_start = _time.time()
         results: List[Dict[str, Any]] = []
-        with tempfile.TemporaryDirectory(prefix="civic_video_") as tmp:
-            for i, fr in enumerate(frames):
-                fp = os.path.join(tmp, f"frame_{i}.jpg")
+        times: List[float] = []
+        tmp = tempfile.mkdtemp(prefix="civic_video_")
+        try:
+            it = self._iter_video_frames(video_path, rate, self.VIDEO_MIN_FRAMES)
+            _, (duration, planned) = next(it)
+            set_video_progress(progress_id, status="analyzing", done=0, planned=planned, duration_s=duration,
+                               elapsed_s=0.0, sightings=[])
+            last_thumb, last_full_res, prev_intents, n_live = None, None, set(), 0
+            base = os.path.splitext(video_path)[0]
+            frame_paths: List[str] = []
+            last_full, n_full, n_reused = -1e9, 0, 0
+            state = {"last_top": None, "last_hz": set(), "full_votes": Counter()}
+            # dashcam GPS burnt into the overlay (app/services/dashcam_gps.py): tried on the first frames,
+            # kept on for the whole video only if it reads there (other cameras: no cost after 3 frames)
+            gps_track: List[Dict[str, Any]] = []
+            gps_on, gps_tries = True, 0
+            for t, fr in it:
+                if gps_on:
+                    try:
+                        from app.services.dashcam_gps import read_gps
+                        g = read_gps(fr)
+                    except Exception:
+                        g = None
+                    if g:
+                        gps_track.append({"t": t, **g})
+                    gps_tries += 1
+                    if gps_tries >= 3 and not gps_track:
+                        gps_on = False
+                fp = os.path.join(tmp, f"frame_{len(frame_paths):05d}.jpg")
                 cv2.imwrite(fp, fr)
-                results.append(self.dispatch_and_orchestrate(fp, text, source=source, camera_id=camera_id))
+                fr_small = fr
+                frame_paths.append(fp)
+                times.append(t)
+                thumb = cv2.resize(cv2.cvtColor(fr_small, cv2.COLOR_BGR2GRAY), (128, 72), interpolation=cv2.INTER_AREA).astype(np.float32)
+                same = (last_thumb is not None and last_full_res is not None and t - last_full < self.VIDEO_FULL_EVERY_S
+                        and float(np.mean(np.abs(thumb - last_thumb) > 12)) < self.VIDEO_SAME_FRAME_CHANGED)
+                blank = float(thumb.std()) < self.VIDEO_BLANK_STD
+                if same or blank:
+                    flag, extra = False, None
+                elif self.VIDEO_PRESCREEN:
+                    flag, extra = self._prescreen_frame(fr_small, t, last_full, state)
+                else:
+                    flag, extra = True, None
+                if flag == "reuse":
+                    same = True
+                if blank:
+                    results.append({"intent": "no_civic_hazard_detected", "severity": 1, "confidence": 0.0,
+                                    "hazards": [], "bounding_boxes": [], "tags": ["video_blank_frame"],
+                                    "description": "Blank frame", "prescreen_skipped": True})
+                elif same:
+                    r_same = dict(last_full_res)
+                    r_same["reused_from_similar_frame"] = True
+                    results.append(r_same)
+                    n_reused += 1
+                elif flag:
+                    last_full = t
+                    last_thumb = thumb
+                    last_full_res = self.dispatch_and_orchestrate(fp, text, source=source, camera_id=camera_id,
+                                                                  video_frame=True, extra_context=extra)
+                    results.append(last_full_res)
+                    n_full += 1
+                    state["last_top"] = (extra or {}).get("_unified_top")
+                    state["last_hz"] = self._frame_intents(last_full_res)
+                    state["full_votes"].update(state["last_hz"])
+                else:
+                    results.append({"intent": "no_civic_hazard_detected", "severity": 1, "confidence": 0.0,
+                                    "hazards": [], "bounding_boxes": [], "tags": ["video_prescreen_clear"],
+                                    "description": "Pre-screen: no hazard", "prescreen_skipped": True})
+                # live progress: every new sighting (hazard not in the previous frame) is shown while the video is analysed
+                r_now = results[-1]
+                now_intents = {h.get("intent") for h in (r_now.get("hazards") or []) if h.get("intent")}
+                if r_now.get("intent") and r_now.get("intent") != "no_civic_hazard_detected":
+                    now_intents.add(r_now["intent"])
+                now_intents.discard("no_civic_hazard_detected")
+                new = now_intents - prev_intents
+                prev_intents = now_intents
+                if new and progress_id and n_live < self.VIDEO_MAX_LIVE_SIGHTINGS:
+                    lp = f"{base}_live{n_live:03d}.jpg"
+                    try:
+                        shutil.copyfile(fp, lp)
+                        d = get_video_progress(progress_id) or {}
+                        s = d.get("sightings") or []
+                        s.append({"t": t, "intents": sorted(new), "image_url": lp.replace("\\", "/"),
+                                  "boxes": r_now.get("bounding_boxes") or []})
+                        set_video_progress(progress_id, sightings=s)
+                        n_live += 1
+                    except Exception:
+                        pass
+                set_video_progress(progress_id, done=len(results), elapsed_s=round(_time.time() - t_start, 1))
+                if len(results) % 25 == 0:
+                    logger.info(f"video {os.path.basename(video_path)}: {len(results)}/{planned} frames analysed")
+            if not results:
+                return self.dispatch_and_orchestrate(video_path, text, source=source, camera_id=camera_id)  # -> standard "corrupt file" result
+            out = self._summarise_video(video_path, results, times, frame_paths, duration, rate, min_agree, t_start)
+            if isinstance(out.get("video_analysis"), dict):
+                out["video_analysis"]["frames_full_check"] = n_full
+                out["video_analysis"]["frames_reused"] = n_reused
+                self._attach_gps(out["video_analysis"], gps_track)
+            set_video_progress(progress_id, status="done", done=len(results), elapsed_s=round(_time.time() - t_start, 1))
+            return out
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
-        def frame_intents(r: Dict[str, Any]) -> set:
-            its = {h.get("intent") for h in (r.get("hazards") or [])} | {r.get("intent")}
-            return {i for i in its if i and i != "no_civic_hazard_detected"}
+    @staticmethod
+    def _attach_gps(summary: Dict[str, Any], gps_track: List[Dict[str, Any]]) -> None:
+        """Video report: GPS route (`gps_track`, <= 400 points), route length and a GPS point for every sighting."""
+        import math
+        from app.services.dashcam_gps import clean_track, gps_at
+        track = clean_track(gps_track)
+        if not track:
+            summary["gps_track"] = []
+            return
+        km = 0.0
+        for a, b in zip(track, track[1:]):
+            dy = (b["lat"] - a["lat"]) * 111.2
+            dx = (b["lon"] - a["lon"]) * 111.2 * math.cos(math.radians(a["lat"]))
+            km += math.hypot(dx, dy)
+        step = max(1, len(track) // 400)
+        summary["gps_track"] = track[::step]
+        summary["route_km"] = round(km, 2)
+        summary["gps_source"] = "dashcam_overlay"
+        for e in summary.get("events") or []:
+            p = gps_at(track, e.get("frame_s", 0.0))
+            if p:
+                e["gps"] = {"lat": p["lat"], "lon": p["lon"], "speed_kmh": p.get("speed_kmh")}
 
-        votes = Counter(i for r in results for i in frame_intents(r))
+    @staticmethod
+    def _frame_intents(r: Dict[str, Any]) -> set:
+        s = {h.get("intent") for h in (r.get("hazards") or []) if h.get("intent")}
+        if r.get("intent"):
+            s.add(r["intent"])
+        s.discard("no_civic_hazard_detected")
+        return s
+
+    def _prescreen_frame(self, fr, t: float, last_full: float, state: Dict[str, Any]):
+        """(True = full pipeline | False = skip | "reuse" = repeat last full result, extra context).
+        Cheap: unified classifier + pothole detector on the in-memory frame."""
+        from app.services.agents.road_safety_agent import pothole_boxes, POTHOLE_DET_CONF
+        try:
+            det = pothole_boxes(fr, video=True)
+        except Exception:
+            det = []
+        extra = {"pothole_det_boxes": det}
+        top, conf = None, 0.0
+        u_model = get_unified_civic_model()
+        if u_model is not None:
+            try:
+                r = u_model(fr, verbose=False)[0]
+                top, conf = r.names[int(r.probs.top1)], float(r.probs.top1conf)
+            except Exception:
+                pass
+        extra["_unified_top"] = top
+        if det and det[0][0] >= POTHOLE_DET_CONF:
+            return True, extra
+        if t - last_full >= self.VIDEO_FULL_EVERY_S or top is None:
+            return True, extra
+        if top == "normal" and conf >= self.VIDEO_PRESCREEN_NORMAL:
+            return False, extra
+        hz = state["last_hz"]
+        if (hz and top != "normal" and top == state["last_top"] and t - last_full < self.VIDEO_REUSE_S
+                and all(state["full_votes"][h] >= 2 for h in hz)):
+            return "reuse", extra
+        return True, extra
+
+    def _summarise_video(self, video_path, results, times, frame_paths, duration, rate, min_agree, t_start):
+        import shutil
+        import time as _time
+        from collections import Counter
+
+        def frame_hazards(r: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+            hz = {h.get("intent"): h for h in (r.get("hazards") or []) if h.get("intent")}
+            it = r.get("intent")
+            if it and it not in hz:
+                hz[it] = {"intent": it, "department": r.get("department"), "severity": r.get("severity", 0),
+                          "confidence": r.get("confidence", 0.0)}
+            hz.pop("no_civic_hazard_detected", None)
+            return hz
+
+        per_frame = [frame_hazards(r) for r in results]
+        votes = Counter(i for hz in per_frame for i in hz)
         n = len(results)
-        need = min(min_agree, n) if n >= min_agree else n  # short clips: all sampled frames must agree
-        summary = {"frames_analyzed": n, "votes": dict(votes), "required_agreement": need,
-                   "duration_s": round(total / fps, 1) if total and fps else None}
+        agree = min_agree or max(2, int(round(rate / 60.0 * self.VIDEO_AGREE_SECONDS)))
+        need = min(agree, n) if n >= 3 else n
+        strong_need = max(3, -(-3 * n // 10)) if n >= 3 else n
+        confirmed = [i for i, v in votes.items() if v >= need]
+        summary: Dict[str, Any] = {
+            "frames_analyzed": n, "duration_s": duration, "frames_per_min": rate, "votes": dict(votes),
+            "required_agreement": need, "strong_agreement": strong_need,
+            "frames": [{"t": t, "hazards": sorted(hz)} for t, hz in zip(times, per_frame) if hz],
+        }
 
-        if votes and votes.most_common(1)[0][1] >= need:
-            winner = votes.most_common(1)[0][0]
-            cands = [(i, r) for i, r in enumerate(results) if winner in frame_intents(r)]
-            best_i, best = max(cands, key=lambda x: (x[1].get("severity", 0), x[1].get("confidence", 0.0)))
-            out = dict(best)
-            # Agreement across independent frames is the second confirmation the gate asks for
-            if out.get("review_status") == "needs_manual_review":
+        if confirmed:
+            # best evidence per hazard: the frame where that hazard has the highest severity / confidence
+            best_of = {}
+            for i in confirmed:
+                fi = max((k for k in range(n) if i in per_frame[k]),
+                         key=lambda k: (per_frame[k][i].get("severity", 0), per_frame[k][i].get("confidence", 0.0)))
+                best_of[i] = (fi, per_frame[fi][i])
+            ordered = sorted(confirmed, key=lambda i: (best_of[i][1].get("severity", 0), votes[i],
+                                                       best_of[i][1].get("confidence", 0.0)), reverse=True)
+            primary = ordered[0]
+            # key frame: shows the most confirmed hazards; ties -> the primary hazard's best frame / severity
+            best_i = max(range(n), key=lambda k: (sum(i in per_frame[k] for i in confirmed), k == best_of[primary][0],
+                                                  results[k].get("severity", 0)))
+            out = dict(results[best_of[primary][0]])
+            kf = results[best_i]
+            out["bounding_boxes"] = kf.get("bounding_boxes", [])
+            out["detected_objects"] = kf.get("detected_objects", out.get("detected_objects"))
+            out["segmentation_polygons"] = kf.get("segmentation_polygons", out.get("segmentation_polygons"))
+
+            hazards = []
+            for j, i in enumerate(ordered):
+                h = dict(best_of[i][1])
+                h["is_primary"] = j == 0
+                h["frames_seen"] = votes[i]
+                h["first_seen_s"] = times[min(k for k in range(n) if i in per_frame[k])]
+                hazards.append(h)
+            out["hazards"] = hazards
+            out["intent"] = primary
+            out["department"] = best_of[primary][1].get("department") or out.get("department")
+            out["severity"] = max(int(out.get("severity", 0) or 0), int(best_of[primary][1].get("severity", 0) or 0))
+            tags = set(out.get("tags") or [])
+            for i in confirmed:
+                tags.update(results[best_of[i][0]].get("tags") or [])
+            tags.discard("no_hazard_detected")
+            out["tags"] = sorted(tags)
+            out["multi_hazard"] = len(ordered) > 1 or bool(out.get("multi_hazard"))
+            sec = [h.get("department") for h in hazards[1:] if h.get("department") and h.get("department") != out["department"]]
+            out["secondary_departments"] = list(dict.fromkeys(sec))
+            out["assigned_agents"] = list(dict.fromkeys(a for i in confirmed for a in (results[best_of[i][0]].get("assigned_agents") or [])))
+
+            strong = [i for i in confirmed if votes[i] >= strong_need]
+            frame_ok = [results[best_of[i][0]] for i in confirmed]
+            if any(r.get("review_status") == "auto_alert" for r in frame_ok) or strong:
                 out["review_status"] = "auto_alert"
-                out["two_model_confirmed"] = True
-            out["description"] = f"[Video: {votes[winner]}/{n} frames agree] {out.get('description', '')}"
-            summary["consensus"] = winner
+                if strong and not out.get("two_model_confirmed"):
+                    out["two_model_confirmed"] = True  # agreement across independent frames = second confirmation
+                out["is_emergency"] = any(r.get("is_emergency") for r in frame_ok) or (
+                    primary in strong and bool(results[best_of[primary][0]].get("is_emergency")))
+            else:
+                out["review_status"] = "needs_manual_review"
+                out["is_emergency"] = False
+            dr = dict(out.get("dispatch_recommendation") or {})
+            dr["primary_unit"] = out["department"]
+            dr["secondary_units"] = out["secondary_departments"]
+            if out["review_status"] == "auto_alert" and dr.get("dispatch_status") == "pending_supervisor_review":
+                dr["dispatch_status"] = "standard_dispatch"
+                dr["target_response_time"] = "< 4 hours"
+            out["dispatch_recommendation"] = dr
+
+            pretty = lambda i: i.replace("_", " ")  # noqa: E731
+            seen = ", ".join(f"{pretty(i)} {votes[i]}/{n} frames" for i in ordered)
+            desc = results[best_of[primary][0]].get("description", "")
+            if len(ordered) > 1:
+                desc += " [Secondary Hazard]: " + "; ".join(
+                    f"{pretty(i)} (from {best_of[i][1].get('department')}) seen at {h['first_seen_s']}s"
+                    for i, h in zip(ordered[1:], hazards[1:]))
+            out["description"] = f"[Video {duration}s: {seen}] {desc}"
+            summary["consensus"] = ordered
+            summary["seen_once"] = [i for i, v in votes.items() if v < need]
         else:
-            hazard_frames = [(i, r) for i, r in enumerate(results) if frame_intents(r)]
+            hazard_frames = [k for k in range(n) if per_frame[k]]
             if hazard_frames:
-                best_i, best = max(hazard_frames, key=lambda x: (x[1].get("severity", 0), x[1].get("confidence", 0.0)))
-                out = dict(best)
+                best_i = max(hazard_frames, key=lambda k: (results[k].get("severity", 0), results[k].get("confidence", 0.0)))
+                out = dict(results[best_i])
                 out["review_status"] = "needs_manual_review"
                 out["is_emergency"] = False
                 top = votes.most_common(1)[0]
-                out["description"] = f"[Video: only {top[1]}/{n} frames show {top[0]} — needs review] {out.get('description', '')}"
+                out["description"] = (f"[Video {duration}s: only {top[1]}/{n} frames show {top[0].replace('_', ' ')} "
+                                      f"— needs review] {out.get('description', '')}")
                 summary["consensus"] = None
+                summary["seen_once"] = list(votes)
             else:
-                best_i, out = 0, dict(results[0])
+                full = [k for k in range(n) if not results[k].get("prescreen_skipped")] or list(range(n))
+                best_i = min(full, key=lambda k: abs(k - n // 2))
+                out = dict(results[best_i])
                 summary["consensus"] = "no_civic_hazard_detected"
 
-        # Keep the key frame next to the video so the hazard can be shown as an image
+        # ---- hazard sightings: consecutive frames showing the same hazard (gaps of 1 frame bridged) = one sighting.
+        # Each sighting keeps its best frame as `<video>_ev###.jpg` with that frame's boxes (shown as a gallery).
+        events: List[Dict[str, Any]] = []
+        for hz_intent in votes:
+            ks = [k for k in range(n) if hz_intent in per_frame[k]]
+            runs, cur = [], [ks[0]]
+            for k in ks[1:]:
+                if k - cur[-1] <= 2:
+                    cur.append(k)
+                else:
+                    runs.append(cur)
+                    cur = [k]
+            runs.append(cur)
+            for run in runs:
+                bk = max(run, key=lambda k: per_frame[k][hz_intent].get("confidence", 0.0) or 0.0)
+                events.append({"intent": hz_intent, "start_s": times[run[0]], "end_s": times[run[-1]],
+                               "frames": len(run), "frame_s": times[bk], "_k": bk,
+                               "confirmed": hz_intent in confirmed,
+                               "confidence": round(float(per_frame[bk][hz_intent].get("confidence", 0.0) or 0.0), 3)})
+        events.sort(key=lambda e: (e["start_s"], e["intent"]))
+        base = os.path.splitext(video_path)[0]
+        for j, e in enumerate(events):
+            k = e.pop("_k")
+            e["boxes"] = results[k].get("bounding_boxes") or []
+            if j < self.VIDEO_MAX_EVENT_IMAGES:
+                ev_path = f"{base}_ev{j:03d}.jpg"
+                try:
+                    shutil.copyfile(frame_paths[k], ev_path)
+                    e["image_url"] = ev_path.replace("\\", "/")
+                except Exception:
+                    pass
+        summary["events"] = events
+        summary["event_counts"] = dict(Counter(e["intent"] for e in events))
+
+        summary["key_frame_s"] = times[best_i]
+        # Keep the key frame next to the video so the hazard (and its boxes) can be shown as an image
         key_frame = os.path.splitext(video_path)[0] + "_keyframe.jpg"
         try:
-            cv2.imwrite(key_frame, frames[best_i])
+            shutil.copyfile(frame_paths[best_i], key_frame)
             out["key_frame_url"] = key_frame.replace("\\", "/")
         except Exception:
             pass
+        summary["analysis_seconds"] = round(_time.time() - t_start, 1)
         out["video_analysis"] = summary
         return out
 
     def dispatch_and_orchestrate(self, image_path: str, text: str = "", source: str = "citizen",
-                                 camera_id: Optional[str] = None) -> Dict[str, Any]:
+                                 camera_id: Optional[str] = None, video_frame: bool = False,
+                                 extra_context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
         Orchestrates multi-agent analysis:
         1. Context Extraction
@@ -440,7 +955,7 @@ class CivicHazardOrchestrator:
             return {
                 "severity": 1,
                 "intent": "no_civic_hazard_detected",
-                "department": "Roads & Infrastructure",
+                "department": "Not Assigned",
                 "confidence": 0.0,
                 "tags": ["missing_or_corrupt_file"],
                 "description": "Image file could not be decoded.",
@@ -451,6 +966,25 @@ class CivicHazardOrchestrator:
             }
 
         context["source"] = source
+        # Black / flat-colour image (lens cap, dark screenshot): nothing to analyse. The manhole check fired on these.
+        if float(np.std(context["gray"])) < 6.0:
+            return {
+                "severity": 1,
+                "intent": "no_civic_hazard_detected",
+                "department": "Not Assigned",
+                "confidence": 0.0,
+                "tags": ["blank_image", "no_hazard_detected"],
+                "description": "The image is blank (black or a single colour) - no scene is visible to analyse.",
+                "is_emergency": False,
+                "multi_hazard": False,
+                "assigned_agents": [],
+                "agent_evaluations": [],
+                "hazards": [],
+                "bounding_boxes": [],
+            }
+        context["video_frame"] = video_frame  # frame of an uploaded video: potholes need the detector + crop check
+        if extra_context:
+            context.update(extra_context)  # e.g. pothole boxes already computed by the video pre-screen
 
         # Fan-out to domain agents in parallel (skip redundant specialists when unified model is >= 92% certain)
         confirmed_hazards: List[HazardEvaluation] = []
@@ -484,7 +1018,7 @@ class CivicHazardOrchestrator:
             return (
                 h.agent_id == "road_safety_agent"
                 and "pothole_cavity_detected" in h.tags
-                and float(h.details.get("dl_confidence") or 0.0) >= 0.85
+                and (float(h.details.get("dl_confidence") or 0.0) >= 0.85 or "detector_verified_pothole" in h.tags)
             )
 
         def _run_agent(agent: BaseHazardAgent) -> Optional[HazardEvaluation]:
@@ -577,7 +1111,9 @@ class CivicHazardOrchestrator:
                     logger.error(f"Waterlogging cross-check failed: {ex}")
                 if wl_vetoed:
                     logger.info("Unified 'waterlogging' vetoed by dedicated waterlogging classifier (normal road)")
-                elif not any(h.agent_id == "water_drainage_agent" for h in confirmed_hazards):
+                elif not any(h.agent_id == "water_drainage_agent"
+                             and (h.intent != "pipeline_burst_drainage" or context.get("source") == "cctv")
+                             for h in confirmed_hazards):  # citizen: a burst does not hide the flood
                     confirmed_hazards.append(HazardEvaluation(
                         agent_id="water_drainage_agent",
                         detected=True,
@@ -594,7 +1130,7 @@ class CivicHazardOrchestrator:
                     confirmed_hazards = [h for h in confirmed_hazards if h.agent_id != "sanitation_agent"]
 
             if u_cls == "pothole" and u_conf >= 0.85:
-                if not any(h.agent_id == "road_safety_agent" and "pothole_cavity_detected" in h.tags for h in confirmed_hazards):
+                if not context.get("video_frame") and not any(h.agent_id == "road_safety_agent" and "pothole_cavity_detected" in h.tags for h in confirmed_hazards):
                     confirmed_hazards.append(HazardEvaluation(
                         agent_id="road_safety_agent",
                         detected=True,
@@ -670,10 +1206,15 @@ class CivicHazardOrchestrator:
                     or "dual_model_verified_flooding" in h.tags
                 ]
 
+        confirmed_hazards = self._apply_siglip_garbage(confirmed_hazards, context)
+
         if source == "cctv":
             self._add_cctv_flood(confirmed_hazards, context, camera_id)
         else:
+            confirmed_hazards = self._apply_siglip_burst(confirmed_hazards, context)
+            confirmed_hazards = self._apply_siglip_manhole_veto(confirmed_hazards, context)
             self._add_average_flood(confirmed_hazards, context)
+            confirmed_hazards = self._apply_siglip_fire_veto(confirmed_hazards, context)
 
         # Combine object tags from YOLO
         combined_tags = set()
@@ -693,7 +1234,7 @@ class CivicHazardOrchestrator:
                 return {
                     "severity": 2,
                     "intent": "no_civic_hazard_detected",
-                    "department": "Roads & Infrastructure",
+                    "department": "Not Assigned",
                     "confidence": 0.90,
                     "review_status": "safe",
                     "tags": list(combined_tags),
@@ -717,7 +1258,7 @@ class CivicHazardOrchestrator:
                 return {
                     "severity": 1,
                     "intent": "no_civic_hazard_detected",
-                    "department": "Roads & Infrastructure",
+                    "department": "Not Assigned",
                     "confidence": 0.92,
                     "review_status": "safe",
                     "tags": list(combined_tags),
@@ -769,7 +1310,7 @@ class CivicHazardOrchestrator:
             confirmed_hazards = self._apply_cctv_policy(confirmed_hazards, context)
             if not confirmed_hazards:
                 return {
-                    "severity": 1, "intent": "no_civic_hazard_detected", "department": "Roads & Infrastructure",
+                    "severity": 1, "intent": "no_civic_hazard_detected", "department": "Not Assigned",
                     "confidence": 0.9, "review_status": "safe", "source": "cctv",
                     "tags": ["no_hazard_detected", "cctv_policy_filtered"],
                     "description": "CCTV frame: weak or unconfirmed signals filtered by CCTV evidence policy. No hazard alert.",
@@ -799,6 +1340,17 @@ class CivicHazardOrchestrator:
 
         for h in confirmed_hazards:
             combined_tags.update(h.tags)
+
+        for h in confirmed_hazards:
+            if h.intent == "water_drainage_issue":
+                try:
+                    fb = flood_outline_boxes(context.get("img"))
+                except Exception as ex:
+                    logger.warning(f"Flood outline failed: {ex}")
+                    fb = []
+                if fb:
+                    h.details = {**(h.details or {}), "boxes": fb, "flood_outline": True}
+                break
 
         bounding_boxes = []
         for h in confirmed_hazards:
@@ -839,7 +1391,7 @@ class CivicHazardOrchestrator:
             return {
                 "severity": 1,
                 "intent": "no_civic_hazard_detected",
-                "department": "Roads & Infrastructure",
+                "department": "Not Assigned",
                 "confidence": round(float(primary.confidence), 4),
                 "review_status": "safe",
                 "two_model_confirmed": False,

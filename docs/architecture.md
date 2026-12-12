@@ -6,7 +6,7 @@
 Citizen (web page / WhatsApp / CCTV camera via VMS)
         |
         v
- Next.js frontend (port 4000)  --  /api/backend/*  -->  FastAPI backend (port 8000, /api/v1)
+ Next.js frontend (port 4000)  --  /api/backend/*  -->  FastAPI backend (port 8001, /api/v1)
                                                               |
                                   +---------------------------+---------------------------+
                                   |                           |                           |

@@ -3,6 +3,35 @@ from app.services.agents.base import BaseHazardAgent, HazardEvaluation
 
 VEHICLE_CLASSES = {"car", "bus", "truck", "motorcycle", "bicycle"}
 
+# SigLIP traffic-congestion verifier (scripts/kaggle/traffic_siglip). Missing model -> vehicle-count rule only (backup).
+# Held-out tests: jams caught 130/200 -> 161/200, false alarms on normal video frames 33/117 -> 9/117, CCTV 13 -> 7, citizen 22 -> 13.
+TRAFFIC_SIGLIP_AGREE = 0.50   # the vehicle-count rule fired: the model must agree
+TRAFFIC_SIGLIP_ALONE = 0.90   # the rule missed it: a very sure model + >= 3 vehicles reports a jam on its own
+TRAFFIC_MIN_VEHICLES_ALONE = 3
+_traffic_siglip = None
+
+
+def get_traffic_siglip():
+    global _traffic_siglip
+    if _traffic_siglip is None:
+        import os
+        path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "models", "weights", "traffic_siglip_best.pt"))
+        try:
+            from app.services.agents.water_drainage_agent import SiglipFloodClassifier
+            _traffic_siglip = SiglipFloodClassifier(path) if os.path.exists(path) else False
+        except Exception as ex:
+            print(f"SigLIP traffic model failed to load, using the vehicle-count rule only: {ex}")
+            _traffic_siglip = False
+    return _traffic_siglip or None
+
+
+def traffic_jam_prob(img) -> Optional[float]:
+    m = get_traffic_siglip()
+    if m is None or img is None:
+        return None
+    r = m(img)[0]
+    return float(r.probs.data[[k for k, v in r.names.items() if v == "congested"][0]])
+
 
 class TrafficCongestionAgent(BaseHazardAgent):
     """
@@ -19,8 +48,12 @@ class TrafficCongestionAgent(BaseHazardAgent):
         vehicles = [obj for obj in yolo_objects if obj.get("class") in VEHICLE_CLASSES]
         vehicle_count = len(vehicles)
 
-        if vehicle_count < 4:
+        if vehicle_count < TRAFFIC_MIN_VEHICLES_ALONE:
             return None
+        try:
+            jam_p = traffic_jam_prob(context.get("img"))
+        except Exception:
+            jam_p = None
 
         # Calculate normalized vehicle bounding-box occupancy on frame
         total_area = 0.0
@@ -59,7 +92,16 @@ class TrafficCongestionAgent(BaseHazardAgent):
                 "kind": "zone",
             })
 
-        if vehicle_count >= 9 or (vehicle_count >= 7 and vehicle_coverage >= 0.30):
+        rule_heavy = vehicle_count >= 9 or (vehicle_count >= 7 and vehicle_coverage >= 0.30)
+        rule_moderate = vehicle_count >= 6 and vehicle_coverage >= 0.22
+        model_tag = [] if jam_p is None else ["siglip_traffic_verified"]
+        if jam_p is not None and (rule_heavy or rule_moderate) and jam_p < TRAFFIC_SIGLIP_AGREE:
+            return None  # many vehicles, but the scene is not a jam (parking lot, free-flowing road)
+        if jam_p is not None and not (rule_heavy or rule_moderate) and jam_p >= TRAFFIC_SIGLIP_ALONE:
+            rule_moderate = True  # few vehicles detected (distant / occluded), but the model is very sure
+            model_tag.append("siglip_traffic_only")
+
+        if rule_heavy:
             if boxes and boxes[0].get("kind") == "zone":
                 boxes[0]["confidence"] = 0.90
             return HazardEvaluation(
@@ -69,7 +111,7 @@ class TrafficCongestionAgent(BaseHazardAgent):
                 department=self.department,
                 severity=7,
                 confidence=0.90,
-                tags=["traffic_congestion", "heavy_traffic", "vehicle_gridlock"],
+                tags=["traffic_congestion", "heavy_traffic", "vehicle_gridlock"] + model_tag,
                 description=(
                     f"Severe traffic congestion / gridlock detected "
                     f"({vehicle_count} vehicles, {vehicle_coverage:.1%} frame occupancy)."
@@ -78,11 +120,12 @@ class TrafficCongestionAgent(BaseHazardAgent):
                 details={
                     "vehicle_count": vehicle_count,
                     "vehicle_coverage": round(vehicle_coverage, 3),
+                    "jam_probability": None if jam_p is None else round(jam_p, 3),
                     "boxes": boxes,
                 },
             )
 
-        if vehicle_count >= 6 and vehicle_coverage >= 0.22:
+        if rule_moderate:
             if boxes and boxes[0].get("kind") == "zone":
                 boxes[0]["confidence"] = 0.84
             return HazardEvaluation(
@@ -92,7 +135,7 @@ class TrafficCongestionAgent(BaseHazardAgent):
                 department=self.department,
                 severity=5,
                 confidence=0.84,
-                tags=["traffic_congestion", "moderate_traffic"],
+                tags=["traffic_congestion", "moderate_traffic"] + model_tag,
                 description=(
                     f"Moderate traffic congestion detected "
                     f"({vehicle_count} vehicles, {vehicle_coverage:.1%} frame occupancy)."
@@ -101,6 +144,7 @@ class TrafficCongestionAgent(BaseHazardAgent):
                 details={
                     "vehicle_count": vehicle_count,
                     "vehicle_coverage": round(vehicle_coverage, 3),
+                    "jam_probability": None if jam_p is None else round(jam_p, 3),
                     "boxes": boxes,
                 },
             )

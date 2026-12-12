@@ -5,6 +5,7 @@ import math
 import time
 import threading
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request, BackgroundTasks
+from starlette.concurrency import run_in_threadpool
 from typing import Optional, Dict, Any, Tuple
 import json
 # pyrefly: ignore [missing-import]
@@ -44,12 +45,13 @@ def haversine(lat1, lon1, lat2, lon2):
     return R * c
 
 
-MAX_UPLOAD_BYTES = 9 * 1024 * 1024  # 9 MB; the frontend enforces the same limit
+MAX_UPLOAD_BYTES = 9 * 1024 * 1024  # 9 MB photos; the frontend enforces the same limit
+MAX_VIDEO_UPLOAD_BYTES = None  # videos: no size limit (60 frames per minute analysed, streamed from disk)
 ANALYSIS_FAILED_DETAIL = "Not able to analyze the image. Please try again."
 
 
-def _save_upload_with_limit(upload: UploadFile, dest: str) -> None:
-    """Stream an upload to disk, rejecting it (and removing the partial file) once it passes 9 MB."""
+def _save_upload_with_limit(upload: UploadFile, dest: str, limit: Optional[int] = MAX_UPLOAD_BYTES) -> None:
+    """Stream an upload to disk, rejecting it (and removing the partial file) once it passes `limit`."""
     size = 0
     try:
         with open(dest, "wb") as out:
@@ -58,10 +60,11 @@ def _save_upload_with_limit(upload: UploadFile, dest: str) -> None:
                 if not chunk:
                     break
                 size += len(chunk)
-                if size > MAX_UPLOAD_BYTES:
+                if limit is not None and size > limit:
+                    mb = limit // (1024 * 1024)
                     raise HTTPException(
                         status_code=413,
-                        detail=f"\"{upload.filename}\" is larger than 9 MB. Files must be 9 MB or smaller.",
+                        detail=f"\"{upload.filename}\" is larger than {mb} MB. Files must be {mb} MB or smaller.",
                     )
                 out.write(chunk)
     except HTTPException:
@@ -195,7 +198,8 @@ def _process_and_create_case(
     priority: int = 0,
     notify_me_via: str = "none",
     file: Optional[UploadFile] = None,
-    background_tasks: Optional[BackgroundTasks] = None
+    background_tasks: Optional[BackgroundTasks] = None,
+    progress_id: Optional[str] = None
 ) -> Case:
     current_user = db.query(User).first()
     if not current_user:
@@ -227,7 +231,9 @@ def _process_and_create_case(
     if file and hasattr(file, "file") and file.filename:
         content_type = getattr(file, "content_type", "") or ""
         file_location = f"{UPLOAD_DIR}/{case_id}_{file.filename}"
-        _save_upload_with_limit(file, file_location)
+        from app.services.image_io import VIDEO_EXTS as _VX
+        _is_vid_upload = os.path.splitext(file.filename)[1].lower() in _VX or content_type.startswith("video")
+        _save_upload_with_limit(file, file_location, MAX_VIDEO_UPLOAD_BYTES if _is_vid_upload else MAX_UPLOAD_BYTES)
         # AVIF/HEIC etc. can't be read by OpenCV -> convert to JPEG so the AI vision pipeline sees the image
         from app.services.image_io import normalize_uploaded_image
         file_location = normalize_uploaded_image(file_location)
@@ -240,8 +246,8 @@ def _process_and_create_case(
             media_type="video" if is_video else "image",
             stage="before"
         )
-        # Multi-agent hazard analysis; videos are analysed frame by frame (5 frames, 3 must agree)
-        vision_res = orchestrator.analyze_media(file_location, f"{title} {description}")
+        # Multi-agent hazard analysis; videos: 60 frames/min, every hazard voted separately (2+ frames)
+        vision_res = orchestrator.analyze_media(file_location, f"{title} {description}", progress_id=progress_id)
         # An unreadable file must not be registered as a "verified safe" case
         if _is_unreadable_media(vision_res):
             try:
@@ -277,7 +283,7 @@ def _process_and_create_case(
     # If vision verified negative sample (no civic hazard) and media-only, prevent false alarm elevation
     if is_media_only and (v_intent == "no_civic_hazard_detected" or "no_hazard_detected" in (vision_res.get("tags", []) if vision_res else [])):
         master_severity = v_sev  # 1 or 2
-        assigned_dept = vision_res.get("department", "Roads & Infrastructure")
+        assigned_dept = "Not Assigned"  # safe photo: nothing to dispatch
         final_intent = "no_civic_hazard_detected"
         case_status = "in_progress"
     else:
@@ -428,6 +434,7 @@ def _process_and_create_case(
                         logger.warning(f"Field notification dispatch warning: {ex}")
 
     new_case.bounding_boxes = vision_res.get("bounding_boxes", []) if vision_res else []
+    new_case.video_analysis = vision_res.get("video_analysis") if vision_res else None
     return new_case
 
 
@@ -445,13 +452,16 @@ async def create_case(
     ward: Optional[str] = Form(None, description="Civic Ward e.g. Ward 12 - Indiranagar"),
     notify_me_via: str = Form("none", description="Notification preference (email, sms, none)"),
     file: Optional[UploadFile] = File(None, description="Photo or video evidence file (.jpg, .png, .mp4)"),
+    progress_id: Optional[str] = Form(None, description="Optional id to poll GET /cases/video-progress/{id} while a video is analysed"),
     db: Session = Depends(get_db)
 ):
     """File a complete civic complaint ticket with text details and optional photo/video evidence.
     Triggers Text Agent, Geo Agent, and Vision Agent (if photo/video attached).
     Priority is determined automatically by the AI Triage Agents.
     """
-    return _process_and_create_case(
+    # worker thread: a long video must not block the server (and the progress endpoint) while it is analysed
+    return await run_in_threadpool(
+        _process_and_create_case,
         db=db,
         title=title,
         description=description,
@@ -461,7 +471,8 @@ async def create_case(
         priority=0,
         notify_me_via=notify_me_via,
         file=file,
-        background_tasks=background_tasks
+        background_tasks=background_tasks,
+        progress_id=progress_id
     )
 
 
@@ -476,6 +487,7 @@ async def create_case_media_only(
     longitude: Optional[float] = Form(None, description="Optional GPS Longitude"),
     ward: Optional[str] = Form(None, description="Optional Ward name"),
     notify_me_via: str = Form("none", description="Notification preference (email, sms, none)"),
+    progress_id: Optional[str] = Form(None, description="Optional id to poll GET /cases/video-progress/{id} while a video is analysed"),
     db: Session = Depends(get_db)
 ):
     """File a complaint with ONLY a photo or video snapshot.
@@ -486,7 +498,8 @@ async def create_case_media_only(
     auto_title = f"Civic Hazard Snapshot: {filename}"
     auto_description = "Autonomous grievance filed via photo/video upload. AI Vision hazard classification in progress."
     
-    return _process_and_create_case(
+    return await run_in_threadpool(
+        _process_and_create_case,
         db=db,
         title=auto_title,
         description=auto_description,
@@ -496,8 +509,19 @@ async def create_case_media_only(
         priority=0,
         notify_me_via=notify_me_via,
         file=file,
-        background_tasks=background_tasks
+        background_tasks=background_tasks,
+        progress_id=progress_id
     )
+
+
+@router.get("/video-progress/{progress_id}", name="Live progress of a video upload")
+def video_progress(progress_id: str):
+    """Frames analysed so far + hazard sightings found so far (shown while the upload request is still running)."""
+    from app.services.orchestrator import get_video_progress
+    d = get_video_progress(progress_id)
+    if d is None:
+        return {"status": "waiting", "done": 0, "planned": 0, "sightings": []}
+    return d
 
 
 def _severity_to_priority(severity: int, is_emergency: bool) -> str:
@@ -552,7 +576,7 @@ async def analyze_images_batch(
             confidence = float(vision_res.get("confidence", 0.0) or 0.0)
             review_status = "safe" if is_safe else str(vision_res.get("review_status", "auto_alert"))
             is_emergency = bool(vision_res.get("is_emergency", False)) and not is_safe and confidence >= 0.75
-            department = str(vision_res.get("department", "Roads & Infrastructure"))
+            department = "Not Assigned" if is_safe else str(vision_res.get("department", "Roads & Infrastructure"))
             has_hazard = not is_safe
 
             if has_hazard:

@@ -5,10 +5,10 @@ Test the system from the point of view of its users: **Citizens**, **Department 
 ---
 
 ## Prerequisites
-* Backend: `.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --reload`
+* Backend: `.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8001 --reload`
 * Frontend: `cd frontend` → `npm run dev` → <http://localhost:4000>
 * Database seeded: `.venv\Scripts\python.exe init_departments_and_employees.py` (accounts in [credentials.md](credentials.md))
-* API docs: <http://127.0.0.1:8000/docs> (or Postman / cURL)
+* API docs: <http://127.0.0.1:8001/docs> (or Postman / cURL)
 
 **Email notifications** need real SMTP settings in `.env`:
 ```env

@@ -37,6 +37,7 @@ class CaseResponse(CaseBase):
     citizen_notification_preference: Optional[str] = None
     attachments: List[MediaResponse] = []
     bounding_boxes: List[dict] = []
+    video_analysis: Optional[dict] = None  # per-frame votes for video uploads
 
     class Config:
         from_attributes = True

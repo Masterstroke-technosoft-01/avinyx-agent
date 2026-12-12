@@ -18,7 +18,7 @@ if not hasattr(cv2, "imshow"):
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - VISION_AGENT - %(message)s")
 
 RABBITMQ_URL = "amqp://civic_queue:queue_pass@localhost:5672/?heartbeat=0"
-API_WEBHOOK = "http://127.0.0.1:8000/api/v1/agent-tasks"
+API_WEBHOOK = "http://127.0.0.1:8001/api/v1/agent-tasks"
 
 # Load local YOLOv8 weights (100% offline & air-gapped)
 MODEL_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "models", "weights", "yolov8n.pt"))
