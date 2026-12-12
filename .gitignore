@@ -27,3 +27,5 @@ alembic.ini
 # SigLIP weights >100 MB (GitHub limit) and local deploy backups
 app/models/weights/*_siglip_best.pt
 app/backup_*/
+# Demo photos: owners unknown, do not publish
+frontend/public/demo/

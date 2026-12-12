@@ -23,11 +23,12 @@ import {
   Check
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { CivicCase, Department, CasePriority } from "../types";
+import { CivicCase, CasePriority } from "../types";
 import { PUNE_PMC_WARDS } from "../data/wards";
 import CameraCapture from "./CameraCapture";
 import DetectionOverlay, { normalizeBoxes } from "./DetectionOverlay";
 import VideoReport, { VideoReportData } from "./VideoReport";
+import DemoGallery, { type DemoItem } from "./DemoGallery";
 import SLABadge, { PriorityBadge, StatusBadge } from "./SLABadge";
 import {
   BackendOfflineError,
@@ -84,76 +85,6 @@ function analysisErrorMessage(err: unknown): string {
   }
   return msg;
 }
-
-// Curated Pune Municipal Corporation Presets for 1-click test evaluations
-const PRESET_HAZARD_SNAPSHOTS = [
-  {
-    name: "Severe Asphalt Pothole",
-    dept: "Roads & Infrastructure" as Department,
-    url: "https://images.unsplash.com/photo-1515162816999-a0c47dc192f7?auto=format&fit=crop&q=80&w=800",
-    hazard: "pothole_cavity_detected",
-    expectedSeverity: 8,
-    ward: "Ward 12 - Kothrud / Karve Road",
-    lat: 18.5074,
-    lng: 73.8077,
-    desc: "Major asphalt crater in high-traffic lane creating vehicle wheel rupture and crash risk.",
-  },
-  {
-    name: "Open Manhole / Void",
-    dept: "Sewerage & Drainage" as Department,
-    url: "https://images.unsplash.com/photo-1584467735871-8e85353a8413?auto=format&fit=crop&q=80&w=800",
-    hazard: "open_manhole_hazard",
-    expectedSeverity: 9,
-    ward: "Ward 07 - Shivajinagar / FC Road",
-    lat: 18.5314,
-    lng: 73.8446,
-    desc: "Uncovered sewerage manhole void on pedestrian sidewalk posing fatal fall hazard.",
-  },
-  {
-    name: "Overflowing Garbage Dump",
-    dept: "Solid Waste & Sanitation" as Department,
-    url: "https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&q=80&w=800",
-    hazard: "waste_overflow",
-    expectedSeverity: 6,
-    ward: "Ward 09 - Deccan Gymkhana",
-    lat: 18.5168,
-    lng: 73.8415,
-    desc: "Municipal refuse bin overflowing onto road with health hazard and stray animal blockage.",
-  },
-  {
-    name: "Broken Traffic Signal & Live Wire",
-    dept: "Electrical & Traffic Signals" as Department,
-    url: "https://images.unsplash.com/photo-1509114397022-ed747cca3f65?auto=format&fit=crop&q=80&w=800",
-    hazard: "live_wire_hazard",
-    expectedSeverity: 10,
-    ward: "Ward 02 - Aundh / Baner",
-    lat: 18.5590,
-    lng: 73.7868,
-    desc: "Overhead electric power line / signal cable snapped loose near pedestrian bus stop.",
-  },
-  {
-    name: "Multi-Hazard: Waterlogging & Waste",
-    dept: "Water Drainage" as Department,
-    url: "https://images.unsplash.com/photo-1547683905-f686c993aae5?auto=format&fit=crop&q=80&w=800",
-    hazard: "compound_waste_waterlogging_hazard",
-    expectedSeverity: 8,
-    ward: "Ward 04 - Hadapsar / Magarpatta",
-    lat: 18.5089,
-    lng: 73.9259,
-    desc: "Autonomous AI Vision detected substantial street waterlogging. Multi-hazard civic condition: overflowing solid waste accumulation combined with street drainage waterlogging.",
-  },
-  {
-    name: "Active Fire & Smoke Outbreak",
-    dept: "Fire Department" as Department,
-    url: "https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?auto=format&fit=crop&q=80&w=800",
-    hazard: "active_fire_outbreak",
-    expectedSeverity: 10,
-    ward: "Ward 05 - Yerwada / Nagar Road",
-    lat: 18.5529,
-    lng: 73.8797,
-    desc: "Autonomous AI Vision detected active fire combustion with heavy rising smoke plume. Immediate P0 fire tender dispatch triggered.",
-  },
-];
 
 export default function MediaOnlyUpload() {
   const router = useRouter();
@@ -274,6 +205,8 @@ export default function MediaOnlyUpload() {
   const [filedBatchCases, setFiledBatchCases] = useState<Record<number, string>>({});
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const demoRequestRef = useRef(0);
+  const uploadCardRef = useRef<HTMLDivElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
 
   // Phones stack the result under the form, so bring it into view when a scan finishes
@@ -355,32 +288,32 @@ export default function MediaOnlyUpload() {
     }
   };
 
-  // Handle Preset Selection
-  const handleSelectPreset = async (preset: typeof PRESET_HAZARD_SNAPSHOTS[0]) => {
+  // Demo sample: load the bundled file as if the user had uploaded it
+  const handleSelectDemo = async (item: DemoItem) => {
+    const request = ++demoRequestRef.current;
     setErrorMessage(null);
-    setAnalyzedCase(null);
-    setBatchFiles([]);
-    setBatchPreviews([]);
-    setBatchResult(null);
-    setFiledBatchCases({});
-    setUsedPreset(preset.name);
-    setPreviewUrl(preset.url);
-    setSelectedWard(preset.ward);
-    setLatitude(preset.lat);
-    setLongitude(preset.lng);
-
     try {
-      // Create a virtual File object from the preset image URL
-      const response = await fetch(preset.url);
-      const blob = await response.blob();
-      const file = new File([blob], `${preset.name.toLowerCase().replace(/\s+/g, "_")}.jpg`, {
-        type: "image/jpeg",
-      });
+      const response = await fetch(item.url);
+      if (!response.ok) throw new Error(`Demo file missing (${response.status})`);
+      const file = new File([await response.blob()], item.name, { type: item.type });
+      if (request !== demoRequestRef.current) return; // another sample was clicked meanwhile
+      setAnalyzedCase(null);
+      setRawAiResponse(null);
+      setBatchFiles([]);
+      setBatchPreviews([]);
+      setBatchResult(null);
+      setFiledBatchCases({});
+      setUsedPreset(item.name);
       setSelectedFile(file);
+      setPreviewUrl(URL.createObjectURL(file));
+      // A new test location each time (about 4 km around central Pune), so a repeated demo is not filed as a duplicate
+      const near = (centre: number) => Number((centre + (Math.random() - 0.5) * 0.08).toFixed(4));
+      setLatitude(near(18.5204));
+      setLongitude(near(73.8567));
+      // Phones show the samples under the form, so bring the loaded photo back into view
+      if (window.innerWidth < 1024) uploadCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch {
-      setSelectedFile(null);
-      setPreviewUrl(null);
-      setErrorMessage("Could not load the sample image. Please try again or upload your own photo.");
+      if (request === demoRequestRef.current) setErrorMessage("Could not load the demo sample. Please upload your own photo.");
     }
   };
 
@@ -650,7 +583,7 @@ export default function MediaOnlyUpload() {
         {/* Left Column (Upload Box & Location Settings) */}
         <div className="lg:col-span-6 space-y-4 md:space-y-5">
           {/* File Upload Zone */}
-          <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-5 shadow-2xs">
+          <div ref={uploadCardRef} className="scroll-mt-3 bg-white border border-slate-200 rounded-lg p-4 md:p-5 shadow-2xs">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
               <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <Camera className="w-4 h-4 text-blue-600" />
@@ -1467,7 +1400,7 @@ export default function MediaOnlyUpload() {
                 Awaiting Media Snapshot
               </h3>
               <p className="text-xs text-slate-500 mt-1 max-w-sm">
-                Upload a civic hazard photo on the left or click one of the Pune PMC presets above to trigger real-time AI computer vision analysis.
+                Upload a civic hazard photo on the left or choose a demo sample below to trigger real-time AI computer vision analysis.
               </p>
               <div className="mt-5 grid grid-cols-3 gap-3 w-full max-w-xs text-left">
                 <div className="p-2.5 rounded bg-slate-50 border border-slate-100">
@@ -1485,6 +1418,8 @@ export default function MediaOnlyUpload() {
               </div>
             </div>
           )}
+
+          <DemoGallery selected={usedPreset} disabled={isScanning} onSelect={handleSelectDemo} />
         </div>
       </div>
     </div>
