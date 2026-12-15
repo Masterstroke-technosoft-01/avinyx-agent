@@ -1,0 +1,1 @@
+{"id": "vipul0001/civic-flood-siglip-train", "title": "civic-flood-siglip-train", "code_file": "train_flood_siglip.py", "language": "python", "kernel_type": "script", "is_private": true, "enable_gpu": true, "enable_internet": true, "dataset_sources": ["vipul0001/civic-flood-v8"], "competition_sources": [], "kernel_sources": []}

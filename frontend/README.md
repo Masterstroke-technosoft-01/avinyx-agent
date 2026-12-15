@@ -17,14 +17,14 @@ All other routes (`/login`, `/citizen`, `/department/...`, `/superadmin`, `/vms`
 
 ## Backend Proxy
 `next.config.ts` rewrites:
-* `/api/backend/*` → `http://127.0.0.1:8000/api/v1/*`
-* `/uploads/*` → `http://127.0.0.1:8000/uploads/*` (complaint photos)
+* `/api/backend/*` → `http://127.0.0.1:8001/api/v1/*`
+* `/uploads/*` → `http://127.0.0.1:8001/uploads/*` (complaint photos)
 
 ## Getting Started
 
 ### 1. Start the backend (project root)
 ```powershell
-.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --reload
+.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8001 --reload
 ```
 
 ### 2. Start the frontend

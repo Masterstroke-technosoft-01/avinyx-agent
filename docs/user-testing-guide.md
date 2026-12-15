@@ -5,10 +5,10 @@ Test the system from the point of view of its users: **Citizens**, **Department 
 ---
 
 ## Prerequisites
-* Backend: `.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --reload`
+* Backend: `.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8001 --reload`
 * Frontend: `cd frontend` → `npm run dev` → <http://localhost:4000>
 * Database seeded: `.venv\Scripts\python.exe init_departments_and_employees.py` (accounts in [credentials.md](credentials.md))
-* API docs: <http://127.0.0.1:8000/docs> (or Postman / cURL)
+* API docs: <http://127.0.0.1:8001/docs> (or Postman / cURL)
 
 **Email notifications** need real SMTP settings in `.env`:
 ```env
@@ -17,7 +17,7 @@ SMTP_PORT=587
 SENDER_EMAIL="your_real_email@gmail.com"
 SENDER_PASSWORD="your_app_password"
 ```
-> Filing a complaint with severity ≥ 4 sends real emails to the department — use test inboxes.
+> Every confirmed hazard sends a real email to the addresses registered on the **Department Emails** page, at any severity — use test inboxes.
 
 ---
 
@@ -45,7 +45,7 @@ SENDER_PASSWORD="your_app_password"
 * `POST /api/v1/cases` (multipart form): `title`, `description`, `latitude`, `longitude`, `ward`, optional `file`.
 * `POST /api/v1/cases/media-only` (multipart form): `file`, optional `latitude`, `longitude`, `ward`.
 * **Expected:** `200 OK` with the case: `ai_intent`, `ai_severity`, `assigned_department`, `status`.
-* **Status rules:** severity ≥ 8 or emergency → `requires_dispatch`; otherwise `in_progress`; same hazard already reported nearby → `duplicate`.
+* **Status rules:** severity ≥ 8 or emergency → `requires_dispatch`; otherwise `in_progress`; open case of the same department within 50 m → `duplicate` (no email).
 * Registered citizens: `POST /api/v1/auth/register/citizen`, then `GET /api/v1/cases/me` to list their complaints.
 
 ---
@@ -67,7 +67,7 @@ SENDER_PASSWORD="your_app_password"
    ```json
    { "email": "new.worker@city.com", "password": "securepassword123", "department_name": "Solid Waste & Sanitation" }
    ```
-   The next case routed to that department emails this user. `department_name` must match the AI routing name exactly (see README → Municipal Departments).
+   Case alert emails do not go to this user: register the department inbox on the **Department Emails** page. `department_name` must match the AI routing name exactly (see README → Municipal Departments).
 4. `PATCH /api/v1/cases/{case_id}/supervisor-override` — correct an AI decision.
 5. `GET /api/v1/auth/sessions` — login/logout audit trail. Check `audit_logs` and `blockchain_ledgers` in the database for case actions.
 

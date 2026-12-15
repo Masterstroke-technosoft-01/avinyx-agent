@@ -38,6 +38,27 @@ def get_yolov5_garbage_model():
             _yolov5_garbage_model = False
     return _yolov5_garbage_model if _yolov5_garbage_model else None
 
+GARBAGE_SIGLIP_AGREE = 0.70   # v2 (2026-12-12); YOLO / colour garbage is kept only if SigLIP gives garbage at least this
+GARBAGE_SIGLIP_ALONE = 0.874  # SigLIP alone reports garbage from this (validation threshold keeping 97% of garbage)
+_siglip_garbage_model = None
+_siglip_garbage_failed = False
+
+
+def get_siglip_garbage_model():
+    """SigLIP garbage verifier (scripts/kaggle/garbage_siglip). None if missing -> YOLO-only garbage logic (backup)."""
+    global _siglip_garbage_model, _siglip_garbage_failed
+    if _siglip_garbage_model is None and not _siglip_garbage_failed:
+        import os
+        path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "models", "weights", "garbage_siglip_best.pt"))
+        try:
+            from app.services.agents.water_drainage_agent import SiglipFloodClassifier  # generic SigLIP + linear head
+            _siglip_garbage_model = SiglipFloodClassifier(path) if os.path.exists(path) else None
+        except Exception as ex:
+            print(f"SigLIP garbage model failed to load, using YOLO backup: {ex}")
+        _siglip_garbage_failed = _siglip_garbage_model is None
+    return _siglip_garbage_model
+
+
 class SanitationAgent(BaseHazardAgent):
     """
     Specialized agent for Domestic Waste, Overflowing Garbage, Plastic Litter, and Illegal Dumps.

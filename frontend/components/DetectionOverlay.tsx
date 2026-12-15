@@ -15,6 +15,8 @@ export interface DetectionBox {
   department?: string;
   /** "zone" marks an area outline (e.g. a congestion zone) rather than a single object. */
   kind?: string;
+  /** Optional exact outline (normalized [x, y] points), e.g. the water surface of a flood. */
+  polygon?: number[][];
 }
 
 const DEFAULT_COLOR = "#ef4444";
@@ -37,7 +39,17 @@ export function normalizeBoxes(raw: unknown): DetectionBox[] {
     )
     .map((b) => {
       const [x1, y1, x2, y2] = b.bbox.map(clamp01);
-      return { ...b, bbox: [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)] };
+      const polygon =
+        Array.isArray(b.polygon) && b.polygon.length >= 3
+          ? b.polygon
+              .filter((pt) => Array.isArray(pt) && pt.length >= 2 && pt.every((v) => typeof v === "number" && Number.isFinite(v)))
+              .map((pt) => [clamp01(pt[0]), clamp01(pt[1])])
+          : undefined;
+      return {
+        ...b,
+        bbox: [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)],
+        polygon: polygon && polygon.length >= 3 ? polygon : undefined,
+      };
     })
     .filter((b) => b.bbox[2] - b.bbox[0] > 0.002 && b.bbox[3] - b.bbox[1] > 0.002);
 }
@@ -99,6 +111,30 @@ export default function DetectionOverlay({
         <div className="relative inline-block max-w-full">
           <img src={src} alt={alt} className={`block max-w-full w-auto h-auto ${maxHeightClass}`} />
 
+          {/* Exact outlines (e.g. flood water) under the boxes */}
+          {visible && ordered.some((b) => b.polygon) && (
+            <svg
+              className="absolute inset-0 w-full h-full pointer-events-none"
+              viewBox="0 0 1 1"
+              preserveAspectRatio="none"
+              style={{ zIndex: 4 }}
+            >
+              {ordered.map((b, i) =>
+                b.polygon ? (
+                  <polygon
+                    key={i}
+                    points={b.polygon.map(([x, y]) => `${x},${y}`).join(" ")}
+                    fill={`${b.color || DEFAULT_COLOR}40`}
+                    stroke={b.color || DEFAULT_COLOR}
+                    strokeWidth={compact ? 1.5 : 2}
+                    vectorEffect="non-scaling-stroke"
+                    opacity={hovered !== null && hovered !== i ? 0.35 : 1}
+                  />
+                ) : null
+              )}
+            </svg>
+          )}
+
           {visible &&
             ordered.map((b, i) => {
               const [x1, y1, x2, y2] = b.bbox;
@@ -125,8 +161,10 @@ export default function DetectionOverlay({
                     top: `${y1 * 100}%`,
                     width: `${(x2 - x1) * 100}%`,
                     height: `${(y2 - y1) * 100}%`,
-                    border: `${compact ? 1.5 : isZone ? 2.5 : 2}px ${isZone ? "dashed" : "solid"} ${color}`,
-                    backgroundColor: isZone ? `${color}14` : isHovered ? `${color}33` : `${color}1a`,
+                    border: b.polygon
+                      ? `1px dashed ${color}99`
+                      : `${compact ? 1.5 : isZone ? 2.5 : 2}px ${isZone ? "dashed" : "solid"} ${color}`,
+                    backgroundColor: b.polygon ? "transparent" : isZone ? `${color}14` : isHovered ? `${color}33` : `${color}1a`,
                     boxShadow: isHovered ? `0 0 0 1px ${color}, 0 0 12px ${color}99` : undefined,
                     opacity: dimmed ? 0.35 : 1,
                     zIndex: isHovered ? 30 : isZone ? 5 : 10,

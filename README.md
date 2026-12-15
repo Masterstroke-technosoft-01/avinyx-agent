@@ -6,12 +6,48 @@ A production-ready, autonomous, multi-agent civic case management and grievance 
 
 ## 🚀 Quick Start Commands
 
-### 1. Start the Backend Server (FastAPI — Port 8000)
+### Start Everything (Daily Use)
+Open a separate PowerShell window for each step and leave all three running.
+
+```powershell
+# Window 1: backend (port 8001)
+cd D:\Civic_System_agent
+.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8001
+```
+```powershell
+# Window 2: frontend (port 4000)
+cd D:\Civic_System_agent\frontend
+npm run build    # needed only after frontend changes
+npm run start
+```
+```powershell
+# Window 3: public link (optional)
+cloudflared tunnel --url http://localhost:4000
+```
+
+| Open | Link |
+|---|---|
+| App | http://localhost:4000 |
+| Swagger | http://127.0.0.1:8001/docs |
+| Super admin login | http://localhost:4000/login/superadmin |
+| Public app | the `https://....trycloudflare.com` link printed in window 3 |
+| Public Swagger | the same public link followed by `/docs` |
+
+> The public link changes every time the tunnel is restarted. Press `Ctrl + C` in a window to stop that part.
+
+To show the current public link again while the tunnel is running (the port can differ; window 3 prints it as the metrics server):
+```powershell
+(Invoke-RestMethod http://127.0.0.1:20241/quicktunnel).hostname
+```
+
+---
+
+### 1. Start the Backend Server (FastAPI — Port 8001)
 From the project root (`D:\Civic_System_agent`), run any of the following:
 
 ```powershell
 # Recommended (uses project virtual environment)
-.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --reload
+.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8001 --reload
 ```
 
 Or use the helper scripts in the project root (with `.venv` activated):
@@ -21,8 +57,8 @@ Or use the helper scripts in the project root (with `.venv` activated):
 start-backend.bat
 ```
 
-* **Swagger API Documentation:** [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
-* **ReDoc API Documentation:** [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc)
+* **Swagger API Documentation:** [http://127.0.0.1:8001/docs](http://127.0.0.1:8001/docs)
+* **ReDoc API Documentation:** [http://127.0.0.1:8001/redoc](http://127.0.0.1:8001/redoc)
 
 ---
 
@@ -47,12 +83,22 @@ npm run start   # Start production server on port 4000
 npm run lint    # Run ESLint checks
 ```
 
+### Push Changes to GitHub
+From the project root, on the `siglip-model` branch. Check the `git status` list before you commit, and never commit `.env`.
+```powershell
+cd D:\Civic_System_agent
+git status
+git add -A
+git commit -m "Describe your change"
+git push origin siglip-model
+```
+
 ---
 
 ### 3. Docker & Database Setup
 
 #### A. Start Infrastructure Services (Optional Docker)
-Starts PostgreSQL (`5433:5432`), RabbitMQ (`5672`, management UI on `15672`), and the FastAPI service (`8000`):
+Starts PostgreSQL (`5433:5432`), RabbitMQ (`5672`, management UI on `15672`), and the FastAPI service (`8001`):
 ```powershell
 docker-compose up -d
 ```

@@ -5,16 +5,29 @@
  * All other routes are redirected to "/" by proxy.ts.
  * To restore the full multi-page app: delete proxy.ts and uncomment the original page below.
  */
-import React, { useState } from "react";
-import { ScanLine, FileText, Inbox } from "lucide-react";
+import React, { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { ScanLine, FileText, Inbox, Mail } from "lucide-react";
 import MediaOnlyUpload from "../components/MediaOnlyUpload";
 import ComplaintForm from "../components/ComplaintForm";
 import ComplaintsBoard from "../components/ComplaintsBoard";
+import DepartmentEmailsPanel from "../components/DepartmentEmailsPanel";
 
-type Tab = "scan" | "complaint" | "board";
+type Tab = "scan" | "complaint" | "board" | "emails";
 
+// useSearchParams needs a Suspense boundary in a prerendered page
 export default function RootHomePage() {
-  const [tab, setTab] = useState<Tab>("scan");
+  return (
+    <Suspense fallback={null}>
+      <HomeTabs />
+    </Suspense>
+  );
+}
+
+function HomeTabs() {
+  // "/?tab=emails" opens Department Emails directly (used after super admin login)
+  const params = useSearchParams();
+  const [tab, setTab] = useState<Tab>(params.get("tab") === "emails" ? "emails" : "scan");
 
   const tabClass = (t: Tab) =>
     `flex flex-1 md:flex-none items-center justify-center md:justify-start gap-1.5 md:gap-2 px-2 md:px-4 py-2 text-xs md:text-sm font-semibold whitespace-nowrap rounded-md transition ${
@@ -39,6 +52,11 @@ export default function RootHomePage() {
           <span className="md:hidden">Status</span>
           <span className="hidden md:inline">Complaints &amp; Departments</span>
         </button>
+        <button role="tab" aria-selected={tab === "emails"} onClick={() => setTab("emails")} className={tabClass("emails")}>
+          <Mail className="w-4 h-4" />
+          <span className="md:hidden">Emails</span>
+          <span className="hidden md:inline">Department Emails</span>
+        </button>
       </div>
 
       {/* Both stay mounted so switching tabs doesn't lose an in-progress upload or form */}
@@ -51,6 +69,7 @@ export default function RootHomePage() {
       <div hidden={tab !== "board"}>
         <ComplaintsBoard active={tab === "board"} />
       </div>
+      {tab === "emails" && <DepartmentEmailsPanel />}
     </main>
   );
 }

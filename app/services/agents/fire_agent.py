@@ -5,6 +5,23 @@ from typing import Dict, Any, Optional
 from app.services.agents.base import BaseHazardAgent, HazardEvaluation
 
 _fire_model = None
+_siglip_fire_model = None
+_siglip_fire_failed = False
+FIRE_SIGLIP_CONF = 0.95  # fire+smoke probability; picked on validation (keeps 97% of fire/smoke)
+
+
+def get_siglip_fire_model():
+    """SigLIP fire/smoke/other verifier (scripts/kaggle/fire_siglip). None if missing -> YOLO-only fire logic (backup)."""
+    global _siglip_fire_model, _siglip_fire_failed
+    if _siglip_fire_model is None and not _siglip_fire_failed:
+        path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "models", "weights", "fire_siglip_best.pt"))
+        try:
+            from app.services.agents.water_drainage_agent import SiglipFloodClassifier  # generic SigLIP + linear head
+            _siglip_fire_model = SiglipFloodClassifier(path) if os.path.exists(path) else None
+        except Exception as ex:
+            print(f"SigLIP fire model failed to load, using YOLO backup: {ex}")
+        _siglip_fire_failed = _siglip_fire_model is None
+    return _siglip_fire_model
 
 def get_fire_model():
     global _fire_model

@@ -1,7 +1,7 @@
 import httpx
 import json
 
-BASE_URL = "http://127.0.0.1:8000/api/v1"
+BASE_URL = "http://127.0.0.1:8001/api/v1"
 
 # 1. Login to get token
 login_data = {"username": "admin@city.com", "password": "admin123"}

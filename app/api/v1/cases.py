@@ -5,6 +5,7 @@ import math
 import time
 import threading
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request, BackgroundTasks
+from starlette.concurrency import run_in_threadpool
 from typing import Optional, Dict, Any, Tuple
 import json
 # pyrefly: ignore [missing-import]
@@ -44,12 +45,13 @@ def haversine(lat1, lon1, lat2, lon2):
     return R * c
 
 
-MAX_UPLOAD_BYTES = 9 * 1024 * 1024  # 9 MB; the frontend enforces the same limit
+MAX_UPLOAD_BYTES = 9 * 1024 * 1024  # 9 MB photos; the frontend enforces the same limit
+MAX_VIDEO_UPLOAD_BYTES = None  # videos: no size limit (60 frames per minute analysed, streamed from disk)
 ANALYSIS_FAILED_DETAIL = "Not able to analyze the image. Please try again."
 
 
-def _save_upload_with_limit(upload: UploadFile, dest: str) -> None:
-    """Stream an upload to disk, rejecting it (and removing the partial file) once it passes 9 MB."""
+def _save_upload_with_limit(upload: UploadFile, dest: str, limit: Optional[int] = MAX_UPLOAD_BYTES) -> None:
+    """Stream an upload to disk, rejecting it (and removing the partial file) once it passes `limit`."""
     size = 0
     try:
         with open(dest, "wb") as out:
@@ -58,10 +60,11 @@ def _save_upload_with_limit(upload: UploadFile, dest: str) -> None:
                 if not chunk:
                     break
                 size += len(chunk)
-                if size > MAX_UPLOAD_BYTES:
+                if limit is not None and size > limit:
+                    mb = limit // (1024 * 1024)
                     raise HTTPException(
                         status_code=413,
-                        detail=f"\"{upload.filename}\" is larger than 9 MB. Files must be 9 MB or smaller.",
+                        detail=f"\"{upload.filename}\" is larger than {mb} MB. Files must be {mb} MB or smaller.",
                     )
                 out.write(chunk)
     except HTTPException:
@@ -195,7 +198,8 @@ def _process_and_create_case(
     priority: int = 0,
     notify_me_via: str = "none",
     file: Optional[UploadFile] = None,
-    background_tasks: Optional[BackgroundTasks] = None
+    background_tasks: Optional[BackgroundTasks] = None,
+    progress_id: Optional[str] = None
 ) -> Case:
     current_user = db.query(User).first()
     if not current_user:
@@ -227,7 +231,9 @@ def _process_and_create_case(
     if file and hasattr(file, "file") and file.filename:
         content_type = getattr(file, "content_type", "") or ""
         file_location = f"{UPLOAD_DIR}/{case_id}_{file.filename}"
-        _save_upload_with_limit(file, file_location)
+        from app.services.image_io import VIDEO_EXTS as _VX
+        _is_vid_upload = os.path.splitext(file.filename)[1].lower() in _VX or content_type.startswith("video")
+        _save_upload_with_limit(file, file_location, MAX_VIDEO_UPLOAD_BYTES if _is_vid_upload else MAX_UPLOAD_BYTES)
         # AVIF/HEIC etc. can't be read by OpenCV -> convert to JPEG so the AI vision pipeline sees the image
         from app.services.image_io import normalize_uploaded_image
         file_location = normalize_uploaded_image(file_location)
@@ -240,8 +246,8 @@ def _process_and_create_case(
             media_type="video" if is_video else "image",
             stage="before"
         )
-        # Multi-agent hazard analysis; videos are analysed frame by frame (5 frames, 3 must agree)
-        vision_res = orchestrator.analyze_media(file_location, f"{title} {description}")
+        # Multi-agent hazard analysis; videos: 60 frames/min, every hazard voted separately (2+ frames)
+        vision_res = orchestrator.analyze_media(file_location, f"{title} {description}", progress_id=progress_id)
         # An unreadable file must not be registered as a "verified safe" case
         if _is_unreadable_media(vision_res):
             try:
@@ -277,7 +283,7 @@ def _process_and_create_case(
     # If vision verified negative sample (no civic hazard) and media-only, prevent false alarm elevation
     if is_media_only and (v_intent == "no_civic_hazard_detected" or "no_hazard_detected" in (vision_res.get("tags", []) if vision_res else [])):
         master_severity = v_sev  # 1 or 2
-        assigned_dept = vision_res.get("department", "Roads & Infrastructure")
+        assigned_dept = "Not Assigned"  # safe photo: nothing to dispatch
         final_intent = "no_civic_hazard_detected"
         case_status = "in_progress"
     else:
@@ -317,10 +323,16 @@ def _process_and_create_case(
         citizen_notification_preference=str(notify_me_via or "none")
     )
 
-    # Geo-Spatial Deduplication (Within 50 meters)
+    # Geo-Spatial Deduplication (same department, within 50 meters)
     is_duplicate = False
     if latitude is not None and longitude is not None:
-        recent_cases = db.query(Case).filter(Case.status != "closed", Case.latitude.isnot(None), Case.longitude.isnot(None)).all()
+        # Only the SAME department's open case nearby is a duplicate: a fire next to a pothole is a new case
+        recent_cases = db.query(Case).filter(
+            Case.status.notin_(["closed", "duplicate"]),
+            Case.assigned_department == assigned_dept,
+            Case.latitude.isnot(None),
+            Case.longitude.isnot(None),
+        ).all()
         for c in recent_cases:
             if c.id != new_case.id:
                 dist = haversine(latitude, longitude, c.latitude, c.longitude)
@@ -398,18 +410,15 @@ def _process_and_create_case(
             alert_departments.add("Water Supply")
             alert_departments.add("Sanitation")
 
-        if master_severity >= 4:
-            from app.services.email import send_department_notification
+        # Email the department for every confirmed hazard (any severity); safe photos are never emailed
+        if final_intent != "no_civic_hazard_detected" and assigned_dept != "Not Assigned":
+            from app.services.email import send_department_notification, department_alert_emails
             for dept in alert_departments:
-                officials = db.query(User).filter(func.lower(User.department_name) == dept.lower().strip()).all()
-                seen_emails = set()
-                for official in officials:
-                    if not official.email or official.email.lower() in seen_emails:
-                        continue
-                    seen_emails.add(official.email.lower())
+                # department inboxes registered on the Department Emails page (not individual workers)
+                for to_email in department_alert_emails(db, dept):
                     try:
                         args = (
-                            official.email,
+                            to_email,
                             str(new_case.id),
                             new_case.title,
                             master_severity,
@@ -427,7 +436,12 @@ def _process_and_create_case(
                     except Exception as ex:
                         logger.warning(f"Field notification dispatch warning: {ex}")
 
+    # AI analysis is saved: record the case on the blockchain (duplicates and safe photos are skipped there)
+    from app.services.blockchain import record_in_background
+    record_in_background(case_id)
+
     new_case.bounding_boxes = vision_res.get("bounding_boxes", []) if vision_res else []
+    new_case.video_analysis = vision_res.get("video_analysis") if vision_res else None
     return new_case
 
 
@@ -445,13 +459,16 @@ async def create_case(
     ward: Optional[str] = Form(None, description="Civic Ward e.g. Ward 12 - Indiranagar"),
     notify_me_via: str = Form("none", description="Notification preference (email, sms, none)"),
     file: Optional[UploadFile] = File(None, description="Photo or video evidence file (.jpg, .png, .mp4)"),
+    progress_id: Optional[str] = Form(None, description="Optional id to poll GET /cases/video-progress/{id} while a video is analysed"),
     db: Session = Depends(get_db)
 ):
     """File a complete civic complaint ticket with text details and optional photo/video evidence.
     Triggers Text Agent, Geo Agent, and Vision Agent (if photo/video attached).
     Priority is determined automatically by the AI Triage Agents.
     """
-    return _process_and_create_case(
+    # worker thread: a long video must not block the server (and the progress endpoint) while it is analysed
+    return await run_in_threadpool(
+        _process_and_create_case,
         db=db,
         title=title,
         description=description,
@@ -461,7 +478,8 @@ async def create_case(
         priority=0,
         notify_me_via=notify_me_via,
         file=file,
-        background_tasks=background_tasks
+        background_tasks=background_tasks,
+        progress_id=progress_id
     )
 
 
@@ -476,6 +494,7 @@ async def create_case_media_only(
     longitude: Optional[float] = Form(None, description="Optional GPS Longitude"),
     ward: Optional[str] = Form(None, description="Optional Ward name"),
     notify_me_via: str = Form("none", description="Notification preference (email, sms, none)"),
+    progress_id: Optional[str] = Form(None, description="Optional id to poll GET /cases/video-progress/{id} while a video is analysed"),
     db: Session = Depends(get_db)
 ):
     """File a complaint with ONLY a photo or video snapshot.
@@ -486,7 +505,8 @@ async def create_case_media_only(
     auto_title = f"Civic Hazard Snapshot: {filename}"
     auto_description = "Autonomous grievance filed via photo/video upload. AI Vision hazard classification in progress."
     
-    return _process_and_create_case(
+    return await run_in_threadpool(
+        _process_and_create_case,
         db=db,
         title=auto_title,
         description=auto_description,
@@ -496,8 +516,19 @@ async def create_case_media_only(
         priority=0,
         notify_me_via=notify_me_via,
         file=file,
-        background_tasks=background_tasks
+        background_tasks=background_tasks,
+        progress_id=progress_id
     )
+
+
+@router.get("/video-progress/{progress_id}", name="Live progress of a video upload")
+def video_progress(progress_id: str):
+    """Frames analysed so far + hazard sightings found so far (shown while the upload request is still running)."""
+    from app.services.orchestrator import get_video_progress
+    d = get_video_progress(progress_id)
+    if d is None:
+        return {"status": "waiting", "done": 0, "planned": 0, "sightings": []}
+    return d
 
 
 def _severity_to_priority(severity: int, is_emergency: bool) -> str:
@@ -552,7 +583,7 @@ async def analyze_images_batch(
             confidence = float(vision_res.get("confidence", 0.0) or 0.0)
             review_status = "safe" if is_safe else str(vision_res.get("review_status", "auto_alert"))
             is_emergency = bool(vision_res.get("is_emergency", False)) and not is_safe and confidence >= 0.75
-            department = str(vision_res.get("department", "Roads & Infrastructure"))
+            department = "Not Assigned" if is_safe else str(vision_res.get("department", "Roads & Infrastructure"))
             has_hazard = not is_safe
 
             if has_hazard:
@@ -612,6 +643,16 @@ def get_public_cases_feed(db: Session = Depends(get_db)):
         .limit(50)
         .all()
     )
+    from app.models.audit import BlockchainLedger
+    ledger = (
+        db.query(BlockchainLedger.case_id, BlockchainLedger.transaction_hash)
+        .filter(BlockchainLedger.case_id.in_([c.id for c in cases]))
+        .order_by(BlockchainLedger.created_at)
+        .all()
+    )
+    tx_by_case = {case_id: tx_hash for case_id, tx_hash in ledger}
+    for c in cases:
+        c.blockchain_tx = tx_by_case.get(c.id)
     serialized = [CaseResponse.model_validate(c).model_dump() for c in cases]
     with _FEED_LOCK:
         _FEED_CACHE["ts"] = time.monotonic()
@@ -684,6 +725,38 @@ def get_case(case_id: UUID, db: Session = Depends(get_db), current_user: User = 
             raise HTTPException(status_code=403, detail="Not authorized to view this case")
             
     return case
+
+def _blockchain_status(db: Session, case_id: UUID, record_if_missing: bool) -> Dict[str, Any]:
+    from app.services import blockchain
+
+    case = db.query(Case).filter(Case.id == case_id).first()
+    if not case:
+        raise HTTPException(status_code=404, detail="Case not found")
+    try:
+        return blockchain.verify_case(db, case, record_if_missing=record_if_missing)
+    except blockchain.CaseNotRecordable as ex:
+        raise HTTPException(status_code=422, detail=str(ex))
+    except blockchain.BlockchainNotConfigured:
+        raise HTTPException(status_code=503, detail="Blockchain is not configured on the server.")
+    except Exception as ex:
+        logger.error(f"Blockchain request failed for case {case_id}: {ex}", exc_info=True)
+        raise HTTPException(status_code=502, detail="The blockchain request failed. Please try again.")
+
+
+@router.get("/{case_id}/blockchain", name="Compare Case With Its Blockchain Record")
+def get_case_blockchain(case_id: UUID, db: Session = Depends(get_db)):
+    """Read only: is the case on the blockchain, and does the database still match it?"""
+    return _blockchain_status(db, case_id, record_if_missing=False)
+
+
+@router.post("/{case_id}/blockchain", name="Verify Case On Blockchain")
+def verify_case_blockchain(case_id: UUID, db: Session = Depends(get_db)):
+    """Record the case on the blockchain if it is not there yet (permanent), then compare it with the database."""
+    try:
+        return _blockchain_status(db, case_id, record_if_missing=True)
+    finally:
+        _invalidate_public_feed_cache()
+
 
 @router.get("/{case_id}/analysis")
 def get_case_analysis(case_id: UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):

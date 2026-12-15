@@ -274,6 +274,8 @@ async def execute_camera_snapshot_and_ai_triage(
             db.add(attachment)
             db.commit()
             created_case_id = str(new_case_id)
+            from app.services.blockchain import record_in_background
+            record_in_background(new_case_id)
         except Exception as ex:
             logger.info(f"Could not persist to Postgres DB directly (falling back to memory response): {ex}")
             created_case_id = f"CAS-VMS-{int(time.time()) % 10000}"
