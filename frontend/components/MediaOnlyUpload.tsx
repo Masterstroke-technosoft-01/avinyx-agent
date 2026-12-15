@@ -1295,8 +1295,8 @@ export default function MediaOnlyUpload() {
                     <Building2 className="w-3.5 h-3.5 text-blue-600" />
                     {isSafeResult
                       ? "Not Assigned"
-                      : analyzedCase.title.includes("MULTI-HAZARD")
-                      ? `${analyzedCase.department} & Water Supply`
+                      : analyzedCase.title.startsWith(`MULTI-HAZARD CIVIC ALERT: ${analyzedCase.department} & `)
+                      ? analyzedCase.title.replace("MULTI-HAZARD CIVIC ALERT: ", "") // the title lists every department involved
                       : analyzedCase.department}
                   </span>
                 </div>

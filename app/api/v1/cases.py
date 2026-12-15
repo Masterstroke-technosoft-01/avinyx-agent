@@ -123,9 +123,6 @@ def _derive_media_only_summary(
     elif is_safe:
         title = "CIVIC OBSERVATION: Verified Safe / No Hazard"
         description = f"Autonomous AI Vision verified no active public hazard or emergency in uploaded media. {v_desc}"
-    elif v_intent == "road_safety_equipment" or "traffic_cones_present" in v_tags:
-        title = "TRAFFIC SAFETY: Road Demarcation / Safety Cones"
-        description = f"Autonomous AI Vision identified road work / traffic safety cones. {v_desc}"
     elif "active_fire_outbreak" in v_tags and vision_res.get("is_emergency") and v_conf >= 0.75:
         title = "CRITICAL EMERGENCY: Active Fire Outbreak"
         description = f"Autonomous AI Vision classified active fire hazard. {v_desc}"

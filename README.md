@@ -231,7 +231,6 @@ Severity (1–10) is **not fixed per hazard type**. Each hazard has a range, and
 | Pothole | 3–8 | Pothole area | Busy road (vehicles, pedestrians) |
 | Garbage | 3–8 | Area covered by waste | Waste next to standing water (blocks drains) |
 | Traffic congestion | 3–8 | Number of vehicles | — |
-| Traffic cones / road work | 2–3 | — | — |
 
 **Complaint text adds up to +2** (can exceed the range max, never above 10): vulnerable people (*child, school, hospital, elderly…*), injury (*accident, injured, fell…*), blocked road (*blocked, main road, junction…*).
 Example: the same pothole photo scores **5** with no text and **7** with *"deep pothole near school, a child fell yesterday"*.
@@ -341,7 +340,7 @@ Grievance submission is streamlined into **two dedicated endpoints**. In both en
 | :--- | :--- |
 | Fire / smoke | **Fire Department** |
 | Garbage / litter | **Solid Waste & Sanitation** |
-| Pothole, traffic cones | **Roads & Infrastructure** |
+| Pothole | **Roads & Infrastructure** |
 | Open manhole | **Sewerage & Drainage** |
 | Street flooding | **Water Drainage** |
 | Pipeline burst | **Water Supply** |

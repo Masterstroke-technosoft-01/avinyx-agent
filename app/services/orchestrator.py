@@ -65,6 +65,10 @@ def get_video_progress(pid: str) -> Optional[Dict[str, Any]]:
 # Flood outline (scripts/kaggle/water_seg_v3, YOLOv8s-seg "water"): only DRAWS the flooded area of an already confirmed
 # flood; it never decides whether there is a flood. Missing model -> the previous fixed flood box is kept.
 FLOOD_OUTLINE_CONF = 0.25
+# Second try when nothing is found: larger input, lower cutoff (murky or reflective water scores low). Safe because the
+# flood itself is already confirmed at this point.
+FLOOD_OUTLINE_RETRY_CONF = 0.15
+FLOOD_OUTLINE_RETRY_SIZE = 960
 FLOOD_OUTLINE_MIN_AREA = 0.02   # water regions smaller than 2% of the photo are not drawn
 _flood_outline_model = None
 
@@ -87,12 +91,16 @@ def flood_outline_boxes(img) -> List[Dict[str, Any]]:
     m = get_flood_outline_model()
     if m is None or img is None:
         return []
-    r = m.predict(img, conf=FLOOD_OUTLINE_CONF, imgsz=640, verbose=False)[0]
+    r = m.predict(img, conf=FLOOD_OUTLINE_CONF, imgsz=640, retina_masks=True, verbose=False)[0]
+    if r.masks is None:
+        r = m.predict(img, conf=FLOOD_OUTLINE_RETRY_CONF, imgsz=FLOOD_OUTLINE_RETRY_SIZE, retina_masks=True,
+                      verbose=False)[0]
     if r.masks is None:
         return []
     h, w = img.shape[:2]
     mk = (r.masks.data.sum(0).cpu().numpy() > 0).astype(np.uint8)
-    mk = cv2.resize(mk, (w, h), interpolation=cv2.INTER_NEAREST)
+    if mk.shape != (h, w):  # retina_masks already returns photo-sized masks without the letterbox padding
+        mk = cv2.resize(mk, (w, h), interpolation=cv2.INTER_NEAREST)
     conf = round(float(max(r.boxes.conf.tolist())), 2)
     cs, _ = cv2.findContours(mk, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     out = []
@@ -204,6 +212,8 @@ class CivicHazardOrchestrator:
             except Exception as e:
                 logger.warning(f"Orchestrator YOLO inference error: {e}")
 
+        # Traffic cones are never reported: they are only counted so the fire and garbage checks do not mistake
+        # a bright orange cone for flames or litter.
         # Pre-screen traffic safety cones AFTER safe_object_mask so orange/red shirts on people are excluded
         # Use strict safety-orange hue & high saturation so brown/tan burlap garbage bags are never flagged as cones
         orange_cone_rule = (((hsv[:, :, 0] <= 18) | (hsv[:, :, 0] >= 172)) & (hsv[:, :, 1] >= 125) & (hsv[:, :, 2] >= 115))
@@ -216,7 +226,6 @@ class CivicHazardOrchestrator:
         cone_contours, _ = cv2.findContours(cone_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
         traffic_cones = 0
-        traffic_cone_boxes = []
         for c in cone_contours:
             area = cv2.contourArea(c)
             if 400 <= area <= 45000:
@@ -231,12 +240,18 @@ class CivicHazardOrchestrator:
                     bottom_w = np.count_nonzero(bottom_slice) / float(max(1, bottom_slice.shape[0]))
                     taper = bottom_w / float(max(1, top_w))
 
+                    # Cone plastic is a vivid orange-red; sand, soil, brick and skin are duller or more yellow-brown.
+                    # Real cones measured: saturation >= 165, hue -3..7 (sand pile: 137 / 13)
+                    orange_px = hsv[y_c:y_c+h_c, x_c:x_c+w_c][roi_c > 0].astype(int)
+                    hues = np.where(orange_px[:, 0] >= 172, orange_px[:, 0] - 180, orange_px[:, 0])
+                    if np.median(orange_px[:, 1]) < 160 or np.median(hues) > 9:
+                        continue
+
                     mid_y1, mid_y2 = int(h_c * 0.20), int(h_c * 0.80)
                     roi_white = white_band_rule[y_c + mid_y1:y_c + mid_y2, x_c:x_c+w_c]
                     white_count = np.count_nonzero(roi_white)
                     if taper >= 1.25 and white_count >= max(30, int(w_c * h_c * 0.06)):
                         traffic_cones += 1
-                        traffic_cone_boxes.append([round(x_c / w, 4), round(y_c / h, 4), round((x_c + w_c) / w, 4), round((y_c + h_c) / h, 4)])
 
         # Unified 6-class civic hazard inference (fire, garbage, manhole, normal, pothole, waterlogging)
         unified_pred = None
@@ -271,7 +286,6 @@ class CivicHazardOrchestrator:
             "mean_brightness": mean_brightness,
             "mlca_stats": mlca_stats,
             "traffic_cones_detected": traffic_cones,
-            "traffic_cone_boxes": traffic_cone_boxes,
             "yolo_objects": yolo_objects,
             "segmentation_polygons": segmentation_polygons,
             "safe_object_mask": safe_object_mask,
@@ -1348,9 +1362,19 @@ class CivicHazardOrchestrator:
                 except Exception as ex:
                     logger.warning(f"Flood outline failed: {ex}")
                     fb = []
-                if fb:
-                    h.details = {**(h.details or {}), "boxes": fb, "flood_outline": True}
+                if any(x.intent == "pipeline_burst_drainage" for x in confirmed_hazards):
+                    fb = []  # the same water is already drawn for the burst pipe
+                if fb or get_flood_outline_model() is not None:  # no outline found -> no box rather than a guessed one
+                    h.details = {**(h.details or {}), "boxes": fb, "flood_outline": bool(fb)}
                 break
+
+        # Same idea for the other hazards: severity is already scored, this only improves where the boxes are drawn
+        from app.services.hazard_boxes import locate_hazard
+        for h in confirmed_hazards:
+            better = locate_hazard(h.intent, (h.details or {}).get("boxes") or [], context.get("img"),
+                                   video_frame=bool(context.get("video_frame")))
+            if better is not None:
+                h.details = {**(h.details or {}), "boxes": better}
 
         bounding_boxes = []
         for h in confirmed_hazards:

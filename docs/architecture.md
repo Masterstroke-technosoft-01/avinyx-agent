@@ -33,7 +33,7 @@ Citizen (web page / WhatsApp / CCTV camera via VMS)
 | :--- | :--- | :--- |
 | `fire_emergency_agent` | Fire, smoke | Fire Department |
 | `sanitation_agent` | Garbage piles, litter | Solid Waste & Sanitation |
-| `road_safety_agent` | Potholes, traffic cones | Roads & Infrastructure |
+| `road_safety_agent` | Potholes | Roads & Infrastructure |
 | `water_drainage_agent` | Open manholes, flooding, pipe bursts | Sewerage & Drainage / Water Drainage / Water Supply |
 | `traffic_congestion_agent` | Heavy traffic | Traffic Control |
 
