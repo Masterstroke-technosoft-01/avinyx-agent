@@ -436,6 +436,10 @@ def _process_and_create_case(
                     except Exception as ex:
                         logger.warning(f"Field notification dispatch warning: {ex}")
 
+    # AI analysis is saved: record the case on the blockchain (duplicates and safe photos are skipped there)
+    from app.services.blockchain import record_in_background
+    record_in_background(case_id)
+
     new_case.bounding_boxes = vision_res.get("bounding_boxes", []) if vision_res else []
     new_case.video_analysis = vision_res.get("video_analysis") if vision_res else None
     return new_case
@@ -639,6 +643,16 @@ def get_public_cases_feed(db: Session = Depends(get_db)):
         .limit(50)
         .all()
     )
+    from app.models.audit import BlockchainLedger
+    ledger = (
+        db.query(BlockchainLedger.case_id, BlockchainLedger.transaction_hash)
+        .filter(BlockchainLedger.case_id.in_([c.id for c in cases]))
+        .order_by(BlockchainLedger.created_at)
+        .all()
+    )
+    tx_by_case = {case_id: tx_hash for case_id, tx_hash in ledger}
+    for c in cases:
+        c.blockchain_tx = tx_by_case.get(c.id)
     serialized = [CaseResponse.model_validate(c).model_dump() for c in cases]
     with _FEED_LOCK:
         _FEED_CACHE["ts"] = time.monotonic()
@@ -711,6 +725,38 @@ def get_case(case_id: UUID, db: Session = Depends(get_db), current_user: User = 
             raise HTTPException(status_code=403, detail="Not authorized to view this case")
             
     return case
+
+def _blockchain_status(db: Session, case_id: UUID, record_if_missing: bool) -> Dict[str, Any]:
+    from app.services import blockchain
+
+    case = db.query(Case).filter(Case.id == case_id).first()
+    if not case:
+        raise HTTPException(status_code=404, detail="Case not found")
+    try:
+        return blockchain.verify_case(db, case, record_if_missing=record_if_missing)
+    except blockchain.CaseNotRecordable as ex:
+        raise HTTPException(status_code=422, detail=str(ex))
+    except blockchain.BlockchainNotConfigured:
+        raise HTTPException(status_code=503, detail="Blockchain is not configured on the server.")
+    except Exception as ex:
+        logger.error(f"Blockchain request failed for case {case_id}: {ex}", exc_info=True)
+        raise HTTPException(status_code=502, detail="The blockchain request failed. Please try again.")
+
+
+@router.get("/{case_id}/blockchain", name="Compare Case With Its Blockchain Record")
+def get_case_blockchain(case_id: UUID, db: Session = Depends(get_db)):
+    """Read only: is the case on the blockchain, and does the database still match it?"""
+    return _blockchain_status(db, case_id, record_if_missing=False)
+
+
+@router.post("/{case_id}/blockchain", name="Verify Case On Blockchain")
+def verify_case_blockchain(case_id: UUID, db: Session = Depends(get_db)):
+    """Record the case on the blockchain if it is not there yet (permanent), then compare it with the database."""
+    try:
+        return _blockchain_status(db, case_id, record_if_missing=True)
+    finally:
+        _invalidate_public_feed_cache()
+
 
 @router.get("/{case_id}/analysis")
 def get_case_analysis(case_id: UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):

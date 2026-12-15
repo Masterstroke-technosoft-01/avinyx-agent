@@ -38,6 +38,7 @@ class CaseResponse(CaseBase):
     attachments: List[MediaResponse] = []
     bounding_boxes: List[dict] = []
     video_analysis: Optional[dict] = None  # per-frame votes for video uploads
+    blockchain_tx: Optional[str] = None  # set once the case was sent to the blockchain
 
     class Config:
         from_attributes = True

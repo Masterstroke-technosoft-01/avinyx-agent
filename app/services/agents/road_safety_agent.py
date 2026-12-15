@@ -2,6 +2,7 @@ import cv2
 import os
 import numpy as np
 from typing import Dict, Any, Optional
+from app.core.logging import logger
 from app.services.agents.base import BaseHazardAgent, HazardEvaluation
 
 _pothole_model = None
@@ -65,6 +66,26 @@ def pothole_boxes(img, video: bool = False):
     out = [(round(float(c), 3), [round(float(v), 4) for v in b]) for c, b in zip(r.boxes.conf.tolist(), r.boxes.xyxyn.tolist())]
     if video:
         out = [o for o in out if VIDEO_ROAD_Y[0] <= (o[1][1] + o[1][3]) / 2 <= VIDEO_ROAD_Y[1]]
+    return sorted(out, key=lambda o: -o[0])
+
+
+def merge_overlapping_boxes(boxes, iou: float = 0.40):
+    """One box per pothole: a large pothole is sometimes found twice with partly overlapping boxes."""
+    out = []
+    for conf, bb in boxes:  # strongest first
+        bb, i = list(bb), 0
+        while i < len(out):
+            c2, b2 = out[i]
+            inter = max(0.0, min(bb[2], b2[2]) - max(bb[0], b2[0])) * max(0.0, min(bb[3], b2[3]) - max(bb[1], b2[1]))
+            union = (bb[2] - bb[0]) * (bb[3] - bb[1]) + (b2[2] - b2[0]) * (b2[3] - b2[1]) - inter
+            if union > 0 and inter / union >= iou:
+                bb = [min(bb[0], b2[0]), min(bb[1], b2[1]), max(bb[2], b2[2]), max(bb[3], b2[3])]
+                conf = max(conf, c2)
+                out.pop(i)
+                i = 0  # the larger box may now overlap another one
+            else:
+                i += 1
+        out.append((conf, bb))
     return sorted(out, key=lambda o: -o[0])
 
 
@@ -166,7 +187,8 @@ class RoadSafetyAgent(BaseHazardAgent):
         if det is None:
             try:
                 det = pothole_boxes(img, video=video)
-            except Exception:
+            except Exception as ex:
+                logger.warning(f"Pothole detector failed: {ex}")
                 det = []
         det_verified, det_crop = None, 0.0
         for conf_b, bb in det[:3]:
@@ -185,7 +207,7 @@ class RoadSafetyAgent(BaseHazardAgent):
             "bbox": bb,
             "color": "#a855f7",
             "department": self.department,
-        } for conf_b, bb in det[:6]]
+        } for conf_b, bb in (det if video else merge_overlapping_boxes(det))[:6]]
 
         if video:
             # Dashcam / phone video: only the detector + crop check reports potholes (whole-frame classifiers
@@ -204,7 +226,8 @@ class RoadSafetyAgent(BaseHazardAgent):
                          "dl_confidence": None, "boxes": det_boxes})
 
         if mean_brightness > 45:
-            road_gray = gray[int(h * 0.45):, :]
+            road_top = int(h * 0.45)
+            road_gray = gray[road_top:, :]
             edges = cv2.Canny(road_gray, 50, 150)
             edge_ratio = np.count_nonzero(edges) / float(road_gray.shape[0] * road_gray.shape[1])
 
@@ -258,23 +281,24 @@ class RoadSafetyAgent(BaseHazardAgent):
                     tags.add("deep_learning_verified_pothole")
                 
                 final_conf = max(0.86, round(dl_conf, 2) if dl_pothole_detected else 0.86)
-                pothole_boxes = list(det_boxes)  # real detector boxes first; old contour boxes only if the detector found none
+                result_boxes = list(det_boxes)  # real detector boxes first; old contour boxes only if the detector found none
                 valid_ph = sorted(
                     [c for c in contours if cv2.contourArea(c) > (total_pixels * 0.015)],
                     key=cv2.contourArea,
                     reverse=True
                 )[:2]
-                for c in (valid_ph if not pothole_boxes else []):
+                for c in (valid_ph if not result_boxes else []):
                     x_p, y_p, cw_p, ch_p = cv2.boundingRect(c)
-                    pothole_boxes.append({
+                    y_p += road_top  # contours are measured inside the road crop, boxes on the whole photo
+                    result_boxes.append({
                         "label": "Pothole / Road Damage",
                         "confidence": final_conf,
                         "bbox": [round(x_p / w, 4), round(y_p / h, 4), round((x_p + cw_p) / w, 4), round((y_p + ch_p) / h, 4)],
                         "color": "#a855f7",
                         "department": self.department
                     })
-                if not pothole_boxes:
-                    pothole_boxes.append({
+                if not result_boxes:
+                    result_boxes.append({
                         "label": "Pothole / Road Damage",
                         "confidence": final_conf,
                         "bbox": [0.12, 0.25, 0.88, 0.90],
@@ -304,7 +328,7 @@ class RoadSafetyAgent(BaseHazardAgent):
                         "dl_confidence": round(dl_conf, 2) if dl_pothole_detected else None,
                         "detector_confidence": det_verified[0] if det_verified else (det[0][0] if det else None),
                         "crop_confidence": round(det_crop, 3) if det_verified else None,
-                        "boxes": pothole_boxes
+                        "boxes": result_boxes
                     }
                 )
 

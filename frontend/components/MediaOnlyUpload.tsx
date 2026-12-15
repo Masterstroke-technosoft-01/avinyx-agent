@@ -29,6 +29,7 @@ import CameraCapture from "./CameraCapture";
 import DetectionOverlay, { normalizeBoxes } from "./DetectionOverlay";
 import VideoReport, { VideoReportData } from "./VideoReport";
 import DemoGallery, { type DemoItem } from "./DemoGallery";
+import BlockchainVerify from "./BlockchainVerify";
 import SLABadge, { PriorityBadge, StatusBadge } from "./SLABadge";
 import {
   BackendOfflineError,
@@ -1363,7 +1364,7 @@ export default function MediaOnlyUpload() {
               </div>
 
               {/* Quick Actions */}
-              <div className="pt-2 flex flex-col sm:flex-row items-center gap-2">
+              <div className="pt-2 flex flex-col sm:flex-row sm:flex-wrap items-center sm:items-start gap-2">
                 <button
                   onClick={() => setSelectedCase(analyzedCase)}
                   className="w-full sm:w-auto flex-1 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-xs"
@@ -1382,6 +1383,9 @@ export default function MediaOnlyUpload() {
                   <MapPin className="w-3.5 h-3.5 text-slate-600" />
                   <span>Locate on GIS Map</span>
                 </button>
+                <div className="w-full sm:w-auto">
+                  <BlockchainVerify key={analyzedCase.id} caseId={analyzedCase.id} skipConfirm large />
+                </div>
                 <button
                   onClick={handleClear}
                   className="w-full sm:w-auto py-2 px-3 text-slate-600 hover:text-slate-900 text-xs font-medium transition"

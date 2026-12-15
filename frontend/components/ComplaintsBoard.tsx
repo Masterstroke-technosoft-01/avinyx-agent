@@ -8,6 +8,7 @@ import {
   loadCachedPublicFeed,
   saveCachedPublicFeed,
 } from "../lib/offlineQueue";
+import BlockchainVerify from "./BlockchainVerify";
 
 type Attachment = { id: string; file_url: string; media_type: string };
 type CaseRow = {
@@ -21,6 +22,7 @@ type CaseRow = {
   assigned_department?: string | null;
   created_at: string;
   attachments?: Attachment[];
+  blockchain_tx?: string | null;
 };
 
 const ALL = "All";
@@ -232,13 +234,14 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
 
       {/* Complaint list */}
       <div className="bg-white border border-slate-200 rounded-lg shadow-2xs overflow-hidden">
-        <div className="hidden md:grid grid-cols-[64px_1fr_190px_110px_120px_110px] gap-3 px-4 py-2 bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500 font-mono">
+        <div className="hidden md:grid grid-cols-[64px_1fr_190px_110px_120px_110px_190px] gap-3 px-4 py-2 bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500 font-mono">
           <span />
           <span>Complaint</span>
           <span>Assigned department</span>
           <span>Severity</span>
           <span>Status</span>
           <span>Filed</span>
+          <span>Blockchain</span>
         </div>
 
         {filtered.length === 0 && !loading && (
@@ -250,7 +253,7 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
           return (
             <div
               key={c.id}
-              className="grid grid-cols-[64px_1fr] md:grid-cols-[64px_1fr_190px_110px_120px_110px] gap-3 px-3 md:px-4 py-3 border-b border-slate-100 last:border-0 items-center hover:bg-slate-50/60"
+              className="grid grid-cols-[64px_1fr] md:grid-cols-[64px_1fr_190px_110px_120px_110px_190px] gap-3 px-3 md:px-4 py-3 border-b border-slate-100 last:border-0 items-center hover:bg-slate-50/60"
             >
               <div className="w-16 h-12 rounded bg-slate-100 overflow-hidden flex items-center justify-center">
                 {img ? (
@@ -299,6 +302,9 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
               <div className="hidden md:flex items-center gap-1 text-xs text-slate-500">
                 <Clock className="w-3.5 h-3.5" />
                 {timeAgo(c.created_at)}
+              </div>
+              <div className="col-start-2 md:col-start-auto min-w-0">
+                <BlockchainVerify caseId={c.id} recorded={Boolean(c.blockchain_tx)} />
               </div>
             </div>
           );

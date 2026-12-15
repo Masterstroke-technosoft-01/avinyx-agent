@@ -25,6 +25,9 @@ const nextConfig: NextConfig = {
   },
   async rewrites() {
     return [
+      // Swagger on the frontend address, so one tunnel (port 4000) serves the app and the API docs
+      { source: "/docs", destination: `${backendOrigin}/docs` },
+      { source: "/api/v1/:path*", destination: `${backendOrigin}/api/v1/:path*` },
       {
         source: "/api/backend/:path*",
         destination: `${backendOrigin}/api/v1/:path*`,
