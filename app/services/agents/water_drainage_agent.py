@@ -289,7 +289,6 @@ class WaterDrainageAgent(BaseHazardAgent):
         h, w = context["h"], context["w"]
         total_pixels = context["total_pixels"]
         laplacian_var = context["laplacian_var"]
-        traffic_cones = context.get("traffic_cones_detected", 0)
 
         tags = set()
 
@@ -610,38 +609,19 @@ class WaterDrainageAgent(BaseHazardAgent):
             tags.add("waterlogging_risk")
             if dl_waterlogging_detected:
                 tags.add("deep_learning_verified_flooding")
-            if traffic_cones > 0:
-                tags.add("pipeline_burst")
-                return HazardEvaluation(
-                    agent_id=self.agent_id,
-                    detected=True,
-                    intent="pipeline_burst_drainage",
-                    department="Water Supply",
-                    severity=9,
-                    confidence=0.88,
-                    tags=list(tags),
-                    description=f"Active road water leakage cordoned with safety cones (Coverage: {road_water_ratio:.1%}).",
-                    is_emergency=True,
-                    details={
-                        "coverage": f"{road_water_ratio:.1%}",
-                        "traffic_cones_present": True,
-                        "boxes": puddle_boxes or [{"label": "Road Water Leakage", "confidence": 0.88, "bbox": [0.05, 0.45, 0.95, 0.95], "color": "#0ea5e9", "department": "Water Supply"}],
-                    }
-                )
-            else:
-                severity = 8 if road_water_ratio >= 0.12 else 7
-                final_conf = max(0.84, dl_conf if dl_waterlogging_detected else 0.84)
-                return HazardEvaluation(
-                    agent_id=self.agent_id,
-                    detected=True,
-                    intent="water_drainage_issue",
-                    department=self.department,
-                    severity=severity,
-                    confidence=round(final_conf, 2),
-                    tags=list(tags),
-                    description=f"Substantial road waterlogging detected ({road_water_ratio:.1%} road surface area).",
-                    is_emergency=False,
-                    details={"coverage": f"{road_water_ratio:.1%}", "deep_learning_score": round(dl_conf, 2), "boxes": puddle_boxes or [{"label": "Road Waterlogging", "confidence": round(final_conf, 2), "bbox": [0.05, 0.45, 0.95, 0.95], "color": "#3b82f6", "department": self.department}]}
-                )
+            severity = 8 if road_water_ratio >= 0.12 else 7
+            final_conf = max(0.84, dl_conf if dl_waterlogging_detected else 0.84)
+            return HazardEvaluation(
+                agent_id=self.agent_id,
+                detected=True,
+                intent="water_drainage_issue",
+                department=self.department,
+                severity=severity,
+                confidence=round(final_conf, 2),
+                tags=list(tags),
+                description=f"Substantial road waterlogging detected ({road_water_ratio:.1%} road surface area).",
+                is_emergency=False,
+                details={"coverage": f"{road_water_ratio:.1%}", "deep_learning_score": round(dl_conf, 2), "boxes": puddle_boxes or [{"label": "Road Waterlogging", "confidence": round(final_conf, 2), "bbox": [0.05, 0.45, 0.95, 0.95], "color": "#3b82f6", "department": self.department}]}
+            )
 
         return None

@@ -108,7 +108,7 @@ def crop_pothole_prob(img, box) -> float:
 
 class RoadSafetyAgent(BaseHazardAgent):
     """
-    Specialized agent for Potholes, Road Fractures, Traffic Safety Equipment, and Road Signs.
+    Specialized agent for Potholes and Road Fractures.
     Domain: Roads & Infrastructure (Severity 3-7)
     """
     def __init__(self):
@@ -122,38 +122,11 @@ class RoadSafetyAgent(BaseHazardAgent):
         total_pixels = context["total_pixels"]
         laplacian_var = context["laplacian_var"]
         mean_brightness = context["mean_brightness"]
-        traffic_cones = context.get("traffic_cones_detected", 0)
 
         tags = set()
         details = {}
 
-        # 1. Traffic Safety Cones (Road Demarcation - NOT an emergency)
-        if traffic_cones > 0:
-            tags.add("traffic_cones_present")
-            tags.add("road_work_in_progress")
-            return HazardEvaluation(
-                agent_id=self.agent_id,
-                detected=True,
-                intent="road_safety_equipment",
-                department=self.department,
-                severity=3,
-                confidence=0.88,
-                tags=list(tags),
-                description=f"Road demarcation / traffic safety cones identified ({traffic_cones} cones detected). Road work zone active.",
-                is_emergency=False,
-                details={
-                    "traffic_cones_count": traffic_cones,
-                    "boxes": [{
-                        "label": "Traffic Cone",
-                        "confidence": 0.88,
-                        "bbox": bb,
-                        "color": "#f97316",
-                        "department": self.department,
-                    } for bb in context.get("traffic_cone_boxes", [])],
-                }
-            )
-
-        # 2. Potholes & Structural Asphalt Cavities (Severity 7)
+        # Potholes & Structural Asphalt Cavities (Severity 7)
         # Deep Learning Evaluation (requires high confidence >= 0.92 or verified cavity presence)
         dl_pothole_detected = False
         dl_plain_road = False
