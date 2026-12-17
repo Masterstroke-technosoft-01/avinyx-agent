@@ -9,6 +9,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // /login/superadmin and /superadmin stay open so the super admin can sign in and manage department emails
-  matcher: ["/((?!$|api|uploads|_next|login/superadmin$|superadmin$|docs$|favicon\\.ico|.*\\..*).+)"],
+  // /widget, /login/superadmin and /superadmin stay open
+  matcher: ["/((?!$|api|uploads|_next|widget$|login/superadmin$|superadmin$|docs$|favicon\\.ico|.*\\..*).+)"],
 };

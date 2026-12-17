@@ -61,3 +61,203 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* CivicCare 3D Glassmorphic Widget Styles */
+@keyframes widgetFloat3d {
+  0%, 100% {
+    transform: translateY(0px) rotateX(0deg) rotateY(0deg);
+  }
+  50% {
+    transform: translateY(-4px) rotateX(4deg) rotateY(-4deg);
+  }
+}
+
+@keyframes widgetOrbDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(14px, -10px, 0) scale(1.06);
+  }
+}
+
+@keyframes widgetShimmer {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+@keyframes widgetSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes bookPageNextA {
+  0% {
+    opacity: 0.25;
+    transform: rotateY(-78deg) scale(0.96);
+    box-shadow: 18px 0 36px -10px rgba(15, 23, 42, 0.28);
+  }
+  55% {
+    opacity: 0.92;
+    transform: rotateY(6deg) scale(0.995);
+    box-shadow: 4px 8px 24px -10px rgba(29, 78, 216, 0.22);
+  }
+  100% {
+    opacity: 1;
+    transform: rotateY(0deg) scale(1);
+    box-shadow: none;
+  }
+}
+
+@keyframes bookPageNextB {
+  0% {
+    opacity: 0.25;
+    transform: rotateY(-78deg) scale(0.96);
+    box-shadow: 18px 0 36px -10px rgba(15, 23, 42, 0.28);
+  }
+  55% {
+    opacity: 0.92;
+    transform: rotateY(6deg) scale(0.995);
+    box-shadow: 4px 8px 24px -10px rgba(29, 78, 216, 0.22);
+  }
+  100% {
+    opacity: 1;
+    transform: rotateY(0deg) scale(1);
+    box-shadow: none;
+  }
+}
+
+@keyframes bookPagePrevA {
+  0% {
+    opacity: 0.25;
+    transform: rotateY(78deg) scale(0.96);
+    box-shadow: -18px 0 36px -10px rgba(15, 23, 42, 0.28);
+  }
+  55% {
+    opacity: 0.92;
+    transform: rotateY(-6deg) scale(0.995);
+    box-shadow: -4px 8px 24px -10px rgba(29, 78, 216, 0.22);
+  }
+  100% {
+    opacity: 1;
+    transform: rotateY(0deg) scale(1);
+    box-shadow: none;
+  }
+}
+
+@keyframes bookPagePrevB {
+  0% {
+    opacity: 0.25;
+    transform: rotateY(78deg) scale(0.96);
+    box-shadow: -18px 0 36px -10px rgba(15, 23, 42, 0.28);
+  }
+  55% {
+    opacity: 0.92;
+    transform: rotateY(-6deg) scale(0.995);
+    box-shadow: -4px 8px 24px -10px rgba(29, 78, 216, 0.22);
+  }
+  100% {
+    opacity: 1;
+    transform: rotateY(0deg) scale(1);
+    box-shadow: none;
+  }
+}
+
+.civic-book-stage {
+  perspective: 1400px;
+}
+
+.civic-book-page {
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+}
+
+.civic-book-next-a {
+  transform-origin: left center;
+  animation: bookPageNextA 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.civic-book-next-b {
+  transform-origin: left center;
+  animation: bookPageNextB 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.civic-book-prev-a {
+  transform-origin: right center;
+  animation: bookPagePrevA 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.civic-book-prev-b {
+  transform-origin: right center;
+  animation: bookPagePrevB 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.civic-glass-panel {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow:
+    0 14px 36px -14px rgba(29, 78, 216, 0.18),
+    0 4px 12px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.civic-3d-badge {
+  transform-style: preserve-3d;
+  perspective: 600px;
+  box-shadow:
+    0 10px 20px -6px rgba(29, 78, 216, 0.45),
+    inset 0 1px 1px rgba(255, 255, 255, 0.55),
+    inset 0 -3px 6px rgba(15, 23, 42, 0.25);
+  animation: widgetFloat3d 4.5s ease-in-out infinite;
+}
+
+.civic-3d-tab-active {
+  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 55%, #4f46e5 100%);
+  box-shadow:
+    0 8px 18px -6px rgba(29, 78, 216, 0.55),
+    inset 0 1px 1px rgba(255, 255, 255, 0.45);
+  transform: translateY(-1px);
+}
+
+.civic-orb {
+  animation: widgetOrbDrift 8s ease-in-out infinite;
+}
+
+.civic-panel-enter {
+  animation: widgetSlideIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.civic-shimmer-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  animation: widgetShimmer 4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .civic-3d-badge,
+  .civic-orb,
+  .civic-panel-enter,
+  .civic-book-next-a,
+  .civic-book-next-b,
+  .civic-book-prev-a,
+  .civic-book-prev-b,
+  .civic-shimmer-line::after {
+    animation: none !important;
+  }
+}
