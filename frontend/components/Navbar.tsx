@@ -64,7 +64,7 @@ export default function Navbar({ onToggleMobileSidebar }: { onToggleMobileSideba
 
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs tracking-wider">
-              PMC
+              CC
             </div>
             <div>
               <div className="flex items-center gap-1.5 leading-none">
@@ -77,7 +77,7 @@ export default function Navbar({ onToggleMobileSidebar }: { onToggleMobileSideba
                 </span>
               </div>
               <p className="text-[10px] text-slate-400 leading-tight mt-0.5 hidden sm:block">
-                Pune Municipal Corporation &bull; Central Control
+                Civic Case Management System
               </p>
             </div>
           </div>

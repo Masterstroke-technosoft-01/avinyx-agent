@@ -166,7 +166,7 @@ export default function ComplaintForm() {
   // ---------------- Queued confirmation view ----------------
   if (queuedResult) {
     return (
-      <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-6 shadow-2xs max-w-3xl mx-auto">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-6 shadow-sm max-w-3xl mx-auto">
         <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
           <CheckCircle2 className="w-8 h-8 text-emerald-600 shrink-0" />
           <div>
@@ -180,14 +180,14 @@ export default function ComplaintForm() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-5 text-xs">
           <div className="border border-slate-200 rounded p-3">
-            <div className="text-[11px] uppercase tracking-wide text-slate-500 font-mono">Title</div>
+            <div className="text-xs text-slate-600">Title</div>
             <div className="text-sm font-semibold text-slate-900 mt-1">{queuedResult.title}</div>
           </div>
           <div className="border border-slate-200 rounded p-3">
-            <div className="text-[11px] uppercase tracking-wide text-slate-500 font-mono">Location</div>
+            <div className="text-xs text-slate-600">Location</div>
             <div className="text-sm text-slate-900 mt-1">{queuedResult.ward || "—"}</div>
             {queuedResult.latitude && queuedResult.longitude && (
-              <div className="text-[11px] font-mono text-slate-500">
+              <div className="text-xs font-mono text-slate-500">
                 {queuedResult.latitude}, {queuedResult.longitude}
               </div>
             )}
@@ -200,7 +200,7 @@ export default function ComplaintForm() {
           </span>
           <button
             onClick={reset}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 px-4 py-2 rounded"
           >
             <RefreshCw className="w-4 h-4" />
             File another complaint
@@ -213,7 +213,7 @@ export default function ComplaintForm() {
   // ---------------- Success view ----------------
   if (result) {
     return (
-      <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-6 shadow-2xs max-w-3xl mx-auto">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-6 shadow-sm max-w-3xl mx-auto">
         <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
           <CheckCircle2 className="w-8 h-8 text-emerald-600 shrink-0" />
           <div>
@@ -227,28 +227,28 @@ export default function ComplaintForm() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-5">
           <div className="border border-slate-200 rounded p-3">
-            <div className="text-[11px] uppercase tracking-wide text-slate-500 font-mono">Detected issue</div>
+            <div className="text-xs text-slate-600">Detected issue</div>
             <div className="text-sm font-semibold text-slate-900 mt-1">{prettyIntent(result.ai_intent)}</div>
           </div>
           <div className="border border-slate-200 rounded p-3">
-            <div className="text-[11px] uppercase tracking-wide text-slate-500 font-mono">Severity</div>
+            <div className="text-xs text-slate-600">Severity</div>
             <span className={`inline-block mt-1 text-xs font-semibold px-2 py-0.5 rounded border ${SEVERITY_STYLE(result.ai_severity)}`}>
               {SEVERITY_LABEL(result.ai_severity)}
               {result.ai_severity != null ? ` (${result.ai_severity}/10)` : ""}
             </span>
           </div>
           <div className="border border-slate-200 rounded p-3">
-            <div className="text-[11px] uppercase tracking-wide text-slate-500 font-mono">Department</div>
+            <div className="text-xs text-slate-600">Department</div>
             <div className="text-sm font-semibold text-slate-900 mt-1 flex items-center gap-1.5">
               <Building2 className="w-4 h-4 text-blue-600" />
               {result.assigned_department || "Pending assignment"}
             </div>
           </div>
           <div className="border border-slate-200 rounded p-3">
-            <div className="text-[11px] uppercase tracking-wide text-slate-500 font-mono">Location</div>
+            <div className="text-xs text-slate-600">Location</div>
             <div className="text-sm text-slate-900 mt-1">{result.ward || "—"}</div>
             {result.latitude != null && result.longitude != null && (
-              <div className="text-[11px] font-mono text-slate-500">
+              <div className="text-xs font-mono text-slate-500">
                 {result.latitude.toFixed(5)}, {result.longitude.toFixed(5)}
               </div>
             )}
@@ -259,7 +259,7 @@ export default function ComplaintForm() {
           <span>Status: <span className="font-semibold text-slate-700">{result.status}</span></span>
           <button
             onClick={reset}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 px-4 py-2 rounded"
           >
             <RefreshCw className="w-4 h-4" />
             File another complaint
@@ -273,8 +273,8 @@ export default function ComplaintForm() {
   return (
     <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
       {/* Complaint details */}
-      <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-5 shadow-2xs space-y-4">
-        <h2 className="text-sm font-bold text-slate-900 pb-3 border-b border-slate-100 flex items-center gap-2">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-5 shadow-sm space-y-4">
+        <h2 className="text-base font-semibold text-slate-900 pb-3 border-b border-slate-100 flex items-center gap-2">
           <FileText className="w-4 h-4 text-blue-600" />
           <span>Complaint Details</span>
         </h2>
@@ -329,7 +329,7 @@ export default function ComplaintForm() {
                   Attach a file
                 </button>
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">AI Vision will also analyse it.</p>
+              <p className="text-xs text-slate-500 mt-1">AI Vision will also analyse it.</p>
             </>
           )}
           <input
@@ -343,8 +343,8 @@ export default function ComplaintForm() {
       </div>
 
       {/* Location */}
-      <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-5 shadow-2xs space-y-4 flex flex-col">
-        <h2 className="text-sm font-bold text-slate-900 pb-3 border-b border-slate-100 flex items-center gap-2">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-5 shadow-sm space-y-4 flex flex-col">
+        <h2 className="text-base font-semibold text-slate-900 pb-3 border-b border-slate-100 flex items-center gap-2">
           <MapPin className="w-4 h-4 text-blue-600" />
           <span>Location *</span>
         </h2>
@@ -359,12 +359,12 @@ export default function ComplaintForm() {
           {gpsStatus === "locating" ? "Getting your location…" : "Use my current location (GPS)"}
         </button>
         {gpsStatus === "ok" && (
-          <p className="text-[11px] text-emerald-700 -mt-2">
+          <p className="text-xs text-emerald-700 -mt-2">
             Location captured{gpsAccuracy != null ? ` (±${gpsAccuracy} m)` : ""}.
           </p>
         )}
 
-        <div className="flex items-center gap-3 text-[11px] text-slate-400 uppercase tracking-wide">
+        <div className="flex items-center gap-3 text-xs text-slate-400 uppercase tracking-wide">
           <div className="flex-1 h-px bg-slate-200" /> or type it <div className="flex-1 h-px bg-slate-200" />
         </div>
 
@@ -430,7 +430,7 @@ export default function ComplaintForm() {
         <button
           type="submit"
           disabled={submitting}
-          className="w-full text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 py-2.5 rounded flex items-center justify-center gap-2 disabled:opacity-60"
+          className="w-full text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 py-2.5 rounded flex items-center justify-center gap-2 disabled:opacity-60"
         >
           {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
           {submitting ? "Submitting…" : "Submit Complaint"}

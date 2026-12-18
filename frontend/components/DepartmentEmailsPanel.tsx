@@ -163,13 +163,13 @@ export default function DepartmentEmailsPanel() {
 
   if (!loading && error === AUTH_NEEDED) {
     return (
-      <div className="bg-white border border-slate-200 rounded-lg p-4 max-w-3xl">
-        <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 max-w-3xl">
+        <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
           <Mail className="w-4 h-4 text-blue-600" /> Department Notification Emails
         </h2>
         <p className="text-xs text-slate-500 mt-1">{AUTH_NEEDED}</p>
         <a href="/login/superadmin"
-          className="inline-block mt-3 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-3 py-2">
+          className="inline-block mt-3 rounded-md bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold px-3 py-2">
           Go to Super Admin login
         </a>
       </div>
@@ -178,8 +178,8 @@ export default function DepartmentEmailsPanel() {
 
   return (
     <div className="space-y-4">
-      <div className="bg-white border border-slate-200 rounded-lg p-4">
-        <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+      <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
           <Mail className="w-4 h-4 text-blue-600" /> Department Notification Emails
         </h2>
         <p className="text-xs text-slate-500 mt-1">
@@ -208,7 +208,7 @@ export default function DepartmentEmailsPanel() {
               className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" />
           </label>
           <button type="submit" disabled={busy === "register" || !departments.length}
-            className="rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold px-3 py-2 flex items-center justify-center gap-1.5">
+            className="rounded-md bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-semibold px-3 py-2 flex items-center justify-center gap-1.5">
             <Plus className="w-4 h-4" /> {busy === "register" ? "Registering..." : "Register Email"}
           </button>
         </form>
@@ -225,7 +225,7 @@ export default function DepartmentEmailsPanel() {
         )}
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100">
           <span className="text-xs font-semibold text-slate-700">Registered addresses by department</span>
           <button type="button" onClick={load} className="text-xs text-blue-600 hover:underline flex items-center gap-1">

@@ -146,6 +146,10 @@ export interface CivicCase {
   resolutionImages?: string[];
   remarks: CaseRemark[];
   aiAnalysis?: AICaseAnalysis;
+  /** Where the AI marked the hazard; the server sends it only with a new scan */
+  boundingBoxes?: unknown[];
+  /** 0..1, sent only with a new scan */
+  aiConfidence?: number | null;
   feedback?: CaseFeedback;
   isReopened?: boolean;
   reopenReason?: string;

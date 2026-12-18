@@ -153,7 +153,7 @@ export default function Sidebar({
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-semibold text-white tracking-tight">
               {role === "super_admin"
-                ? "Pune Municipal Corp"
+                ? "Municipal Operations"
                 : role === "dept_admin"
                 ? `${userDept}`
                 : "Citizen Services"}

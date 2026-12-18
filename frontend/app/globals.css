@@ -41,6 +41,30 @@
   animation: scaleUp 0.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Scan running, progress not known */
+@keyframes scanProgress {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+.scan-progress {
+  animation: scanProgress 1.4s ease-in-out infinite;
+}
+
+/* Scan line moving down and back up over the photo. Flipped on the way up, so the glow stays behind the line. */
+@keyframes scanSweep {
+  0% { transform: translateY(-100%) scaleY(1); }
+  50% { transform: translateY(35%) scaleY(1); }
+  50.01% { transform: translateY(100%) scaleY(-1); }
+  100% { transform: translateY(-35%) scaleY(-1); }
+}
+.scan-sweep {
+  animation: scanSweep 4.4s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan-progress, .scan-sweep { animation: none; }
+}
+
 /* Enterprise compact scrollbars */
 ::-webkit-scrollbar {
   width: 5px;

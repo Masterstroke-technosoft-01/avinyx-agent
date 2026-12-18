@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Building2, RefreshCw, Search, Inbox, MapPin, Clock, AlertTriangle, ImageIcon } from "lucide-react";
+import { Building2, RefreshCw, Search, Inbox, MapPin, Clock, AlertTriangle, Image as ImageIcon } from "lucide-react";
 import {
   CASE_SYNCED_EVENT,
   canUseLocalhostFallback,
@@ -155,7 +155,7 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
   return (
     <div className="space-y-4 md:space-y-5">
       {/* Header */}
-      <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-5 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-slate-900 flex items-center gap-2">
             <Inbox className="w-5 h-5 text-blue-600" />
@@ -180,18 +180,18 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 md:gap-3">
         <button
           onClick={() => setDept(ALL)}
-          className={`text-left bg-white border rounded-lg p-3 shadow-2xs transition ${dept === ALL ? "border-blue-500 ring-1 ring-blue-500" : "border-slate-200 hover:border-slate-300"}`}
+          className={`text-left bg-white border rounded-lg p-3 shadow-sm transition ${dept === ALL ? "border-blue-500 ring-1 ring-blue-500" : "border-slate-200 hover:border-slate-300"}`}
         >
-          <div className="text-[11px] uppercase tracking-wide text-slate-500 font-mono">All departments</div>
+          <div className="text-xs text-slate-600">All departments</div>
           <div className="text-2xl font-bold text-slate-900">{cases.length}</div>
         </button>
         {byDept.map(([d, n]) => (
           <button
             key={d}
             onClick={() => setDept(d === dept ? ALL : d)}
-            className={`text-left bg-white border rounded-lg p-3 shadow-2xs transition ${dept === d ? "border-blue-500 ring-1 ring-blue-500" : "border-slate-200 hover:border-slate-300"}`}
+            className={`text-left bg-white border rounded-lg p-3 shadow-sm transition ${dept === d ? "border-blue-500 ring-1 ring-blue-500" : "border-slate-200 hover:border-slate-300"}`}
           >
-            <div className="text-[11px] uppercase tracking-wide text-slate-500 font-mono truncate flex items-center gap-1">
+            <div className="text-xs text-slate-600 truncate flex items-center gap-1">
               <Building2 className="w-3 h-3 shrink-0" />
               {d}
             </div>
@@ -233,8 +233,8 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
       )}
 
       {/* Complaint list */}
-      <div className="bg-white border border-slate-200 rounded-lg shadow-2xs overflow-hidden">
-        <div className="hidden md:grid grid-cols-[64px_1fr_190px_110px_120px_110px_190px] gap-3 px-4 py-2 bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500 font-mono">
+      <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+        <div className="hidden md:grid grid-cols-[64px_1fr_190px_110px_120px_110px_190px] gap-3 px-4 py-2 bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
           <span />
           <span>Complaint</span>
           <span>Assigned department</span>
@@ -268,7 +268,7 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
                 <div className="text-sm font-semibold text-slate-900 truncate" title={c.title}>
                   {c.title}
                 </div>
-                <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
+                <div className="text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
                   <span className="font-mono">#{c.id.slice(0, 8).toUpperCase()}</span>
                   <span>{pretty(c.ai_intent)}</span>
                   {c.ward && (
@@ -280,7 +280,7 @@ export default function ComplaintsBoard({ active = true }: { active?: boolean })
                 </div>
                 {/* compact meta for mobile */}
                 <div className="md:hidden flex flex-wrap gap-1.5 mt-1.5">
-                  <span className="text-[11px] font-semibold text-blue-700">{c.assigned_department || "Unassigned"}</span>
+                  <span className="text-xs font-semibold text-blue-700">{c.assigned_department || "Unassigned"}</span>
                   <span className={`text-[10px] px-1.5 rounded border ${sevStyle(c.ai_severity)}`}>{sevLabel(c.ai_severity)}</span>
                   <span className={`text-[10px] px-1.5 rounded border ${statusStyle(c.status)}`}>{pretty(c.status)}</span>
                 </div>

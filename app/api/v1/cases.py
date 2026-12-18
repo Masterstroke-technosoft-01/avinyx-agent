@@ -439,6 +439,7 @@ def _process_and_create_case(
 
     new_case.bounding_boxes = vision_res.get("bounding_boxes", []) if vision_res else []
     new_case.video_analysis = vision_res.get("video_analysis") if vision_res else None
+    new_case.ai_confidence = vision_res.get("confidence") if vision_res else None
     return new_case
 
 

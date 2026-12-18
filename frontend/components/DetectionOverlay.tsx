@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { Eye, EyeOff, Crosshair } from "lucide-react";
+import { boxCoverage } from "../lib/coverage";
 
 /**
  * A detection box as returned by the backend in `bounding_boxes`.
@@ -143,10 +144,8 @@ export default function DetectionOverlay({
               const isHovered = hovered === i;
               const dimmed = hovered !== null && !isHovered;
               const showLabel = !compact && (isZone || labelAll || isHovered);
-              const conf =
-                typeof b.confidence === "number" && b.confidence > 0
-                  ? ` ${Math.round(b.confidence * 100)}%`
-                  : "";
+              const area = compact ? null : boxCoverage(b);
+              const text = area ? `${b.label}: ${area.toLowerCase()} of photo` : b.label;
               // Put the label inside the box when the box touches the top edge.
               const labelInside = y1 < 0.06;
 
@@ -170,11 +169,11 @@ export default function DetectionOverlay({
                     zIndex: isHovered ? 30 : isZone ? 5 : 10,
                     pointerEvents: compact ? "none" : "auto",
                   }}
-                  title={compact ? undefined : `${b.label}${conf}`}
+                  title={compact ? undefined : text}
                 >
                   {showLabel && (
                     <span
-                      className="absolute left-0 whitespace-nowrap px-1.5 py-0.5 text-[10px] font-bold leading-none text-white rounded-sm shadow"
+                      className="absolute left-0 whitespace-nowrap px-1.5 py-1 text-xs font-semibold leading-none text-white rounded-sm shadow"
                       style={{
                         backgroundColor: color,
                         top: labelInside ? 0 : undefined,
@@ -182,8 +181,7 @@ export default function DetectionOverlay({
                         marginBottom: labelInside ? undefined : 2,
                       }}
                     >
-                      {b.label}
-                      {conf}
+                      {text}
                     </span>
                   )}
                 </div>
