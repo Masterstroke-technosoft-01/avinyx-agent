@@ -20,6 +20,7 @@ from app.models.cases import Case, MediaAttachment
 from app.models.users import User
 from app.schemas.cases import CaseCreate, CaseResponse, MediaResponse
 from app.api.deps import get_current_user, RequirePermissions
+from app.core.rate_limit import limit_batch_scan, limit_case_filing
 
 router = APIRouter()
 UPLOAD_DIR = "uploads"
@@ -446,8 +447,8 @@ def _process_and_create_case(
 # ==============================================================================
 # API 1: File Complaint with Text AND Optional Media (Photo / Video)
 # ==============================================================================
-@router.post("", response_model=CaseResponse, name="File Complaint (Text & Media)")
-@router.post("/", response_model=CaseResponse, include_in_schema=False)
+@router.post("", response_model=CaseResponse, name="File Complaint (Text & Media)", dependencies=[Depends(limit_case_filing)])
+@router.post("/", response_model=CaseResponse, include_in_schema=False, dependencies=[Depends(limit_case_filing)])
 async def create_case(
     background_tasks: BackgroundTasks,
     title: str = Form(..., description="Complaint Title / Summary"),
@@ -484,7 +485,12 @@ async def create_case(
 # ==============================================================================
 # API 2: File Complaint with ONLY Media (Photo or Video - Auto AI Vision Triage)
 # ==============================================================================
-@router.post("/media-only", response_model=CaseResponse, name="File Complaint (Only Media - Auto AI Vision)")
+@router.post(
+    "/media-only",
+    response_model=CaseResponse,
+    name="File Complaint (Only Media - Auto AI Vision)",
+    dependencies=[Depends(limit_case_filing)],
+)
 async def create_case_media_only(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(..., description="Upload photo or video of civic hazard (.jpg, .png, .mp4)"),
@@ -539,7 +545,7 @@ def _severity_to_priority(severity: int, is_emergency: bool) -> str:
     return "Low"
 
 
-@router.post("/analyze-batch", name="Batch Analyze Up To 10 Images For Alerts")
+@router.post("/analyze-batch", name="Batch Analyze Up To 10 Images For Alerts", dependencies=[Depends(limit_batch_scan)])
 async def analyze_images_batch(
     files: List[UploadFile] = File(..., description="Upload 1 to 10 images for AI Vision alert scanning"),
 ):
@@ -670,6 +676,7 @@ def get_my_cases(db: Session = Depends(get_db), current_user: User = Depends(get
     return cases
 
 @router.get("/", response_model=List[CaseResponse])
+@router.get("", response_model=List[CaseResponse], include_in_schema=False)  # Next.js drops the trailing slash
 def get_all_cases(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Admin and Department endpoint to list tickets."""
     is_admin = (
