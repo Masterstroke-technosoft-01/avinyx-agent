@@ -201,8 +201,6 @@ export default function SuperAdminDashboard() {
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
               Live Ingestion Active
             </span>
-            <span>&bull;</span>
-            <span>Pune Jurisdiction</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight mt-1">
             City Command Operations
@@ -328,7 +326,7 @@ export default function SuperAdminDashboard() {
                 {totalCases.toLocaleString()}
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
-                Across 10 PMC administrative zones
+                Across all wards
               </div>
             </button>
 
@@ -516,7 +514,7 @@ export default function SuperAdminDashboard() {
                       Geographic Incident Density
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      PMC ward perimeter &amp; cluster locations
+                      Ward perimeter &amp; cluster locations
                     </p>
                   </div>
                   <button
@@ -885,7 +883,7 @@ export default function SuperAdminDashboard() {
                 required
                 value={newUserEmail}
                 onChange={(e) => setNewUserEmail(e.target.value)}
-                placeholder="officer@pmc.gov.in"
+                placeholder="officer@example.gov.in"
                 className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded outline-none focus:border-slate-500"
               />
             </div>

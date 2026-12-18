@@ -94,6 +94,14 @@ class SiglipFloodClassifier:
         net = nn.Module(); net.enc, net.head = enc, head
         net.load_state_dict({k: v.float() for k, v in ck["state_dict"].items()})
         self.net = net.eval()
+        # Layers identical to an already-loaded SigLIP classifier are kept once in RAM (app/services/siglip_shared.py)
+        self.shared = False
+        try:
+            from app.services.siglip_shared import share_identical_layers
+            share_identical_layers(enc, ck["state_dict"], ck["model_id"])
+            self.shared = True
+        except Exception as ex:
+            print(f"SigLIP layer sharing skipped for {os.path.basename(path)}: {ex}")
         self.names = dict(enumerate(ck["classes"]))
         self.tf = T.Compose([T.Resize((ck["img"], ck["img"]), interpolation=T.InterpolationMode.BICUBIC),
                              T.ToTensor(), T.Normalize([0.5] * 3, [0.5] * 3)])
@@ -105,8 +113,26 @@ class SiglipFloodClassifier:
         pil = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)) if not isinstance(img, (str, Path)) else Image.open(img).convert("RGB")
         with self.torch.no_grad():
             x = self.tf(pil).unsqueeze(0)
-            p = self.torch.softmax(self.net.head(self.net.enc(pixel_values=x).pooler_output), 1)[0]
+            if self.shared:
+                from app.services.siglip_shared import encode
+                pooled = encode(self.net.enc, x)
+            else:
+                pooled = self.net.enc(pixel_values=x).pooler_output
+            p = self.torch.softmax(self.net.head(pooled), 1)[0]
         return [_SiglipResult(p, self.names)]
+
+    def shared_features(self, img):
+        """Average of the shared lower layers' output for this picture (used by siglip_screening), or None when
+        this classifier shares no layers. The result is cached, so the classifiers run next reuse that work."""
+        if not self.shared:
+            return None
+        from PIL import Image
+        import cv2
+        from app.services.siglip_shared import prefix_hidden
+        pil = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+        with self.torch.no_grad():
+            hidden, n = prefix_hidden(self.net.enc, self.tf(pil).unsqueeze(0))
+        return None if hidden is None else hidden.mean(1)[0]
 
 
 def get_siglip_flood_model():
@@ -141,6 +167,9 @@ def average_flood_prob(img) -> float:
     If SigLIP is unavailable, the YOLO average rule below is used as backup."""
     siglip = get_siglip_flood_model()
     if siglip is not None:
+        from app.services.siglip_screening import can_skip
+        if can_skip("flood", img):
+            return 0.0  # screener: SigLIP would not report a flood (same result as a probability below the threshold)
         p = _flood_prob(siglip, img)
         return p if p >= SIGLIP_FLOOD_CONF else 0.0
     # YOLO backup: v1 + v5 + v6 >= WL_AVERAGE_CONF, or v1 + v5 + v6 + v7b >= WL_AVERAGE4_CONF.

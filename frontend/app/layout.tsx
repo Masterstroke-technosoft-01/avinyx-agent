@@ -3,7 +3,7 @@ import Providers from "../components/Providers";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "CivicCare Operations Platform | Pune Municipal Corporation",
+  title: "CivicCare | Civic Case Management System",
   description: "Enterprise Municipal Grievance & Dispatch Management System",
   applicationName: "CivicCare",
   manifest: "/manifest.webmanifest",

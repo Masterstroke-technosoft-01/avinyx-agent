@@ -93,7 +93,7 @@ export function mapBackendCaseToCivicCase(b: any): CivicCase {
     citizenName: "Citizen User",
     citizenEmail: "citizen@city.gov",
     location: {
-      address: b.ward ? `${b.ward}, Pune` : "Pune Municipal Area",
+      address: b.ward || "Ward not given",
       ward: b.ward || "Ward 12 - Kothrud / Karve Road",
       lat: b.latitude ?? 18.5204,
       lng: b.longitude ?? 73.8567,
@@ -103,6 +103,8 @@ export function mapBackendCaseToCivicCase(b: any): CivicCase {
     createdAt: b.created_at || new Date().toISOString(),
     dueDate: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
     images: images,
+    boundingBoxes: b.bounding_boxes,
+    aiConfidence: b.ai_confidence,
     remarks: [
       {
         id: `rem-${Date.now()}`,
@@ -274,7 +276,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const savedUsers = localStorage.getItem("civic_users");
       const savedNotifs = localStorage.getItem("civic_notifications");
 
-      if (savedUser) setCurrentUser(JSON.parse(savedUser));
+      if (savedUser) {
+        const user = JSON.parse(savedUser);
+        // A sign-in saved by another version of the app can lack the name
+        if (user?.email) setCurrentUser({ ...user, name: user.name || user.email.split("@")[0] });
+      }
       if (savedCases) setCases(JSON.parse(savedCases));
       if (savedUsers) setUsers(JSON.parse(savedUsers));
       if (savedNotifs) setNotifications(JSON.parse(savedNotifs));

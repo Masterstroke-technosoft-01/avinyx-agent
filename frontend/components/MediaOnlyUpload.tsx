@@ -1,36 +1,34 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { useRouter } from "next/navigation";
 import {
-  Upload,
-  Camera,
-  ScanLine,
-  Sparkles,
   AlertTriangle,
+  Camera,
   CheckCircle2,
-  MapPin,
-  Building2,
-  Flame,
-  Clock,
-  ArrowRight,
-  RefreshCw,
+  CloudUpload,
+  Copy,
   ExternalLink,
-  ShieldCheck,
   FileImage,
-  X,
+  ImagePlus,
   Info,
-  Check
+  MapPin,
+  Navigation,
+  Paperclip,
+  RefreshCw,
+  ScanLine,
+  X,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { CivicCase, CasePriority } from "../types";
+import { CivicCase } from "../types";
 import { PUNE_PMC_WARDS } from "../data/wards";
 import CameraCapture from "./CameraCapture";
 import DetectionOverlay, { normalizeBoxes } from "./DetectionOverlay";
+import { areaOrConfidence } from "../lib/coverage";
 import VideoReport, { VideoReportData } from "./VideoReport";
 import DemoGallery, { type DemoItem } from "./DemoGallery";
 import BlockchainVerify from "./BlockchainVerify";
-import SLABadge, { PriorityBadge, StatusBadge } from "./SLABadge";
+import { PriorityBadge, StatusBadge } from "./SLABadge";
+import { MediaSnapshot, ScanSteps } from "./ScanStatus";
 import {
   BackendOfflineError,
   canUseLocalhostFallback,
@@ -87,9 +85,44 @@ function analysisErrorMessage(err: unknown): string {
   return msg;
 }
 
+const HAZARD_TYPES = [
+  "Pothole",
+  "Garbage / Dumping",
+  "Flooding",
+  "Open Manhole",
+  "Pipeline Burst",
+  "Fire / Hazard",
+  "Traffic Obstruction",
+];
+
+const cardClass = "bg-white border border-slate-200 rounded-xl p-4 md:p-5 shadow-sm";
+const buttonClass =
+  "inline-flex items-center justify-center gap-2 min-h-11 px-5 rounded-lg text-sm font-semibold transition-colors disabled:opacity-60 disabled:cursor-not-allowed";
+const primaryClass = `${buttonClass} bg-blue-700 hover:bg-blue-800 text-white`;
+const secondaryClass = `${buttonClass} bg-white hover:bg-blue-50 border border-blue-200 text-blue-700`;
+const fieldClass =
+  "mt-1.5 w-full h-11 px-3 text-base md:text-sm font-normal rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600";
+
+/** Scan line over a photo. The parent must be positioned and hide its overflow. */
+function ScanSweep() {
+  return (
+    <div aria-hidden className="absolute inset-0 pointer-events-none">
+      <div className="scan-sweep absolute inset-0 border-b-2 border-sky-300 bg-linear-to-t from-sky-400/45 to-transparent to-35%" />
+    </div>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="p-3 rounded-lg border border-slate-200">
+      <dt className="text-xs text-slate-600">{label}</dt>
+      <dd className="mt-0.5 text-sm font-semibold text-slate-900 break-words">{children}</dd>
+    </div>
+  );
+}
+
 export default function MediaOnlyUpload() {
-  const router = useRouter();
-  const { addBackendCase, addCivicCase, setSelectedCase, setActiveView, addToast } = useApp();
+  const { addBackendCase, setSelectedCase, addToast } = useApp();
 
   // File & Upload States
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -100,12 +133,10 @@ export default function MediaOnlyUpload() {
   const [selectedWard, setSelectedWard] = useState<string>(PUNE_PMC_WARDS[0]);
   const [latitude, setLatitude] = useState<number>(18.5204);
   const [longitude, setLongitude] = useState<number>(73.8567);
-  const [notifyPreference, setNotifyPreference] = useState<string>("none");
+  const [notifyPreference] = useState<string>("none");
 
   // Analysis Lifecycle
   const [isScanning, setIsScanning] = useState(false);
-  const [scanStep, setScanStep] = useState<number>(0);
-  const [scanTelemetry, setScanTelemetry] = useState<string>("");
   const [analyzedCase, setAnalyzedCase] = useState<CivicCase | null>(null);
   const [rawAiResponse, setRawAiResponse] = useState<any>(null);
   // Live video progress (GET /cases/video-progress/{id}) while the upload request is still running
@@ -307,7 +338,7 @@ export default function MediaOnlyUpload() {
       setUsedPreset(item.name);
       setSelectedFile(file);
       setPreviewUrl(URL.createObjectURL(file));
-      // A new test location each time (about 4 km around central Pune), so a repeated demo is not filed as a duplicate
+      // A new test location each time (about 4 km around the default point), so a repeated demo is not filed as a duplicate
       const near = (centre: number) => Number((centre + (Math.random() - 0.5) * 0.08).toFixed(4));
       setLatitude(near(18.5204));
       setLongitude(near(73.8567));
@@ -328,7 +359,7 @@ export default function MediaOnlyUpload() {
           addToast("GPS Acquired", `Coordinates locked: ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`, "info");
         },
         () => {
-          setErrorMessage("Unable to retrieve device GPS. Using Pune Central default.");
+          setErrorMessage("Could not get your location. Allow location access, or enter it yourself.");
         }
       );
     }
@@ -359,17 +390,6 @@ export default function MediaOnlyUpload() {
     setErrorMessage(null);
     setAnalyzedCase(null);
     setBatchResult(null);
-    setScanStep(1);
-    setScanTelemetry(`Uploading ${batchFiles.length} images to /api/v1/cases/analyze-batch...`);
-
-    const timer1 = setTimeout(() => {
-      setScanStep(2);
-      setScanTelemetry(`Running Civic Vision AI across ${batchFiles.length} snapshots...`);
-    }, 500);
-    const timer2 = setTimeout(() => {
-      setScanStep(3);
-      setScanTelemetry("Aggregating hazard alerts, severities & department routing...");
-    }, 1200);
 
     try {
       const formData = new FormData();
@@ -399,9 +419,6 @@ export default function MediaOnlyUpload() {
         throw new Error("Could not reach backend batch alert endpoint (/api/v1/cases/analyze-batch).");
       }
 
-      clearTimeout(timer1);
-      clearTimeout(timer2);
-      setScanStep(4);
       setBatchResult(data);
       addToast(
         "Batch Alert Scan Complete",
@@ -411,13 +428,10 @@ export default function MediaOnlyUpload() {
       // Register every image with a hazard as a case (like a single upload), one after another,
       // so it appears in Complaints & Departments and the department inbox is emailed.
       const hazardItems = (data.results || []).filter((r: { has_hazard?: boolean }) => r.has_hazard);
-      if (hazardItems.length) setScanTelemetry(`Registering ${hazardItems.length} hazard image(s) as cases...`);
       for (const item of hazardItems) {
         await handleRegisterBatchItem(item.index);
       }
     } catch (err: any) {
-      clearTimeout(timer1);
-      clearTimeout(timer2);
       console.error("Batch scan failed:", err);
       setErrorMessage(analysisErrorMessage(err));
     } finally {
@@ -461,33 +475,7 @@ export default function MediaOnlyUpload() {
     setErrorMessage(null);
     setAnalyzedCase(null);
 
-    // Multi-step animated telemetry
-    setScanStep(1);
     const isVideoUpload = selectedFile.type.startsWith("video/");
-    setScanTelemetry(
-      isVideoUpload
-        ? "Uploading video: 1 frame per second is checked; hazards appear below as soon as they are found..."
-        : "Sending media snapshot to FastAPI endpoint /api/v1/cases/media-only..."
-    );
-
-    const timer1 = setTimeout(() => {
-      if (isVideoUpload) return;
-      setScanStep(2);
-      setScanTelemetry("Civic Vision AI: Segmenting spatial hazard regions & detecting object classes...");
-    }, 600);
-
-    const timer2 = setTimeout(() => {
-      if (isVideoUpload) return;
-      setScanStep(3);
-      setScanTelemetry("Multi-Agent Validation: Evaluating severity matrix, risk urgency & departmental jurisdiction...");
-    }, 1300);
-
-    const timer3 = setTimeout(() => {
-      if (isVideoUpload) return;
-      setScanStep(4);
-      setScanTelemetry("Municipal Dispatch: Writing audit record & allocating SLA timeline...");
-    }, 2000);
-
     setVideoProgress(null);
     let progressTimer: ReturnType<typeof setInterval> | null = null;
     try {
@@ -521,18 +509,14 @@ export default function MediaOnlyUpload() {
       const backendData = await submitCaseFormData("/cases/media-only", formData);
       if (progressTimer) clearInterval(progressTimer);
 
-      clearTimeout(timer1);
-      clearTimeout(timer2);
-      clearTimeout(timer3);
 
       setRawAiResponse(backendData);
       const savedCase = addBackendCase(backendData);
       setAnalyzedCase(savedCase);
-      addToast("Autonomous Case Registered", `Classified as ${savedCase.title} with Priority ${savedCase.priority}`, "success");
+      if (/no_civic_hazard|no_hazard/i.test(String(backendData?.ai_intent))) addToast("No hazard found", "The AI found no civic hazard.", "info");
+      else if (backendData?.status === "duplicate") addToast("Already reported nearby", savedCase.title, "info");
+      else addToast("Complaint registered", `${savedCase.title}, ${savedCase.department}`, "success");
     } catch (err: any) {
-      clearTimeout(timer1);
-      clearTimeout(timer2);
-      clearTimeout(timer3);
       console.error("AI Vision submission failed:", err);
       setErrorMessage(analysisErrorMessage(err));
     } finally {
@@ -542,67 +526,54 @@ export default function MediaOnlyUpload() {
     }
   };
 
+  const isBatch = batchFiles.length > 0;
+  const hasMedia = !!selectedFile || isBatch;
+  const hasResult = !isScanning && (!!analyzedCase || !!batchResult);
+  const isDuplicate = rawAiResponse?.status === "duplicate";
+  const measure = areaOrConfidence(detectionBoxes, rawAiResponse?.ai_confidence);
+  const framesDone = videoProgress?.done ?? 0;
+  const framesPlanned = videoProgress?.planned ?? 0;
+  const filedCount = Object.keys(filedBatchCases).length;
+
   return (
-    <div className="space-y-4 md:space-y-6">
-      {/* Top Banner & Context */}
-      <div className="bg-white border border-slate-200 rounded-lg p-4 sm:p-6 shadow-2xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 md:gap-4 pb-3 md:pb-4 border-b border-slate-100">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-mono text-slate-500">
-              <span className="hidden md:inline font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                POST /api/v1/cases/media-only
-              </span>
-              <span className="hidden md:inline">&bull;</span>
-              <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Civic Vision AI Active
-              </span>
-            </div>
-            <h1 className="text-lg sm:text-2xl font-bold text-slate-900 tracking-tight mt-1 flex items-center gap-2">
-              <ScanLine className="w-5 h-5 md:w-6 md:h-6 shrink-0 text-blue-600" />
-              <span className="md:hidden">AI Hazard Scanner</span>
-              <span className="hidden md:inline">AI Vision Intake &amp; Rapid Hazard Scanner</span>
-            </h1>
-            <p className="md:hidden text-xs text-slate-600 mt-1">
-              Upload a photo or video. AI finds the hazard, scores its severity and files a complaint with the right department.
-            </p>
-            <p className="hidden md:block text-xs text-slate-600 mt-1 max-w-3xl">
-              Upload <strong>only</strong> a photo or video snapshot. The autonomous Civic Vision AI and Multi-Agent Orchestrator automatically classifies the hazard type, scores safety severity, identifies department jurisdiction, and registers an official municipal grievance ticket.
-            </p>
-          </div>
+    <div className="space-y-3 md:space-y-5 xl:space-y-6">
+      <header className="-mt-2 md:mt-0">
+        <h1 className="text-[22px] md:text-[28px] leading-tight font-bold text-slate-900 tracking-tight flex items-center gap-3">
+          <ScanLine className="w-7 h-7 shrink-0 text-blue-600" />
+          <span className="md:hidden">AI Hazard Scanner</span>
+          <span className="hidden md:inline">AI Vision Intake &amp; Rapid Hazard Scanner</span>
+        </h1>
+        <p className="hidden md:block text-[15px] text-slate-600 mt-2 max-w-3xl">
+          Upload a photo or video of a civic hazard. The AI identifies the hazard, scores its severity, selects the
+          responsible department and registers the complaint.
+        </p>
+      </header>
 
-          <div className="flex items-center gap-2 self-start lg:self-auto">
-            <span className="text-[11px] font-mono text-slate-500 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded">
-              PMC Pune Region
-            </span>
-          </div>
-        </div>
-      </div>
+      <ScanSteps current={hasResult ? 4 : isScanning ? 2 : hasMedia ? 1 : 0} />
 
-      {/* Main Grid: Upload & Controls on Left, Analysis Output on Right */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column (Upload Box & Location Settings) */}
-        <div className="lg:col-span-6 space-y-4 md:space-y-5">
-          {/* File Upload Zone */}
-          <div ref={uploadCardRef} className="scroll-mt-3 bg-white border border-slate-200 rounded-lg p-4 md:p-5 shadow-2xs">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Camera className="w-4 h-4 text-blue-600" />
-                <span className="md:hidden">Upload Photo / Video</span>
-                <span className="hidden md:inline">Media Evidence Upload (1 or up to 10 Images)</span>
+      {/* Phones: one column in "order". Laptops: upload | side. Wide screens: location | upload | snapshot. */}
+      <div className="flex flex-col gap-3 md:gap-5 lg:grid lg:items-start lg:grid-cols-[minmax(0,1fr)_290px] lg:grid-rows-[auto_1fr] xl:grid-cols-[270px_minmax(0,1fr)_290px] xl:grid-rows-1 xl:gap-6">
+        {/* Upload, result and samples */}
+        <div className="contents lg:block lg:space-y-5 min-w-0 lg:col-start-1 lg:row-start-1 lg:row-span-2 xl:col-start-2 xl:row-span-1">
+          <section ref={uploadCardRef} className={`${cardClass} p-3! md:p-5! order-1 scroll-mt-32 md:scroll-mt-36 xl:scroll-mt-24`}>
+            <div className="flex items-center justify-between gap-3 mb-2.5 md:mb-4">
+              <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                <CloudUpload className="w-5 h-5 text-blue-600" />
+                <span className="md:hidden">Photo or Video</span>
+                <span className="hidden md:inline">Media Evidence Upload (1 or up to 10 images)</span>
               </h2>
-              {(previewUrl || batchPreviews.length > 0) && (
+              {hasMedia && !isScanning && (
                 <button
+                  type="button"
                   onClick={handleClear}
-                  className="text-xs text-rose-600 hover:text-rose-800 font-medium flex items-center gap-1"
+                  className="min-h-9 px-2 -mr-2 text-sm text-slate-600 hover:text-rose-700 font-medium flex items-center gap-1"
                 >
-                  <X className="w-3.5 h-3.5" />
-                  <span>{batchPreviews.length > 0 ? `Clear All (${batchPreviews.length})` : "Remove Media"}</span>
+                  <X className="w-4 h-4" />
+                  {isBatch ? "Clear all" : "Remove"}
                 </button>
               )}
             </div>
 
-            {/* Drag & Drop Area */}
             <input
               type="file"
               ref={fileInputRef}
@@ -619,20 +590,7 @@ export default function MediaOnlyUpload() {
 
             {batchPreviews.length > 0 ? (
               <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs text-slate-600 bg-slate-50 border border-slate-200 px-3 py-2 rounded-md">
-                  <span className="font-semibold">
-                    Batch Alert Mode: {batchFiles.length} / 10 images queued
-                  </span>
-                  {batchFiles.length < 10 && (
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="text-blue-600 hover:text-blue-800 font-semibold"
-                    >
-                      + Add More
-                    </button>
-                  )}
-                </div>
+                <p className="text-sm text-slate-600">{batchFiles.length} of 10 images added</p>
                 <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                   {batchPreviews.map((url, idx) => (
                     <div
@@ -640,15 +598,19 @@ export default function MediaOnlyUpload() {
                       className="relative rounded-md overflow-hidden border border-slate-200 bg-slate-900 aspect-square group"
                     >
                       <img src={url} alt={batchFiles[idx]?.name || `Image ${idx + 1}`} className="w-full h-full object-cover" />
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveBatchFile(idx)}
-                        className="absolute top-1 right-1 bg-slate-950/80 text-white rounded-full p-0.5 hover:bg-rose-600 transition"
-                        title="Remove image"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                      <div className="absolute bottom-0 inset-x-0 bg-slate-950/75 text-white text-[10px] font-mono px-1.5 py-0.5 truncate">
+                      {isScanning ? (
+                        <ScanSweep />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveBatchFile(idx)}
+                          className="absolute top-1 right-1 bg-slate-950/80 text-white rounded-full p-0.5 hover:bg-rose-600 transition"
+                          title="Remove image"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                      <div className="absolute bottom-0 inset-x-0 bg-slate-950/75 text-white text-xs font-mono px-1.5 py-0.5 truncate">
                         {idx + 1}. {batchFiles[idx]?.name}
                       </div>
                     </div>
@@ -669,106 +631,78 @@ export default function MediaOnlyUpload() {
                     handleFilesSelected(e.dataTransfer.files);
                   }
                 }}
-                onClick={() => fileInputRef.current?.click()}
-                className={`border-2 border-dashed rounded-lg p-5 sm:p-10 text-center cursor-pointer transition flex flex-col items-center justify-center min-h-[180px] md:min-h-[260px] ${
-                  isDragOver
-                    ? "border-blue-500 bg-blue-50/50"
-                    : "border-slate-300 hover:border-blue-400 hover:bg-slate-50/60"
+                className={`border-2 border-dashed rounded-xl px-3 py-4 md:px-4 md:py-10 text-center transition-colors ${
+                  isDragOver ? "border-blue-700 bg-blue-100" : "border-blue-400 bg-blue-50/70"
                 }`}
               >
-                <div className="w-12 h-12 md:w-14 md:h-14 rounded-full bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 mb-3 shadow-xs">
-                  <Upload className="w-6 h-6 md:w-7 md:h-7" />
-                </div>
-                <h3 className="text-sm font-bold text-slate-800">
-                  <span className="md:hidden">Tap to choose 1 photo/video or up to 10 images</span>
+                <span className="w-13 h-13 md:w-16 md:h-16 mx-auto rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center">
+                  <ImagePlus className="w-8 h-8" />
+                </span>
+                <h3 className="mt-2.5 md:mt-4 text-lg md:text-[22px] leading-snug font-semibold text-slate-900">
+                  <span className="md:hidden">Add a photo or video</span>
                   <span className="hidden md:inline">Drag and drop 1 photo/video or up to 10 images</span>
                 </h3>
-                <p className="text-xs text-slate-500 mt-1 max-w-xs">
-                  Select 1 file to file a grievance, or select 2–10 images to run a multi-image hazard alert scan.
+                <p className="text-sm text-slate-600 mt-1.5">
+                  <span className="md:hidden">1 photo or video, or up to 10 images</span>
+                  <span className="hidden md:inline">
+                    One file registers one complaint. With 2 to 10 images, each hazard found is registered separately.
+                  </span>
                 </p>
-                <button
-                  type="button"
-                  className="mt-4 px-5 md:px-4 py-2.5 md:py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm md:text-xs font-semibold shadow-xs transition"
-                >
-                  <span className="md:hidden">Choose from Gallery</span>
-                  <span className="hidden md:inline">Browse Local Files</span>
-                </button>
-              </div>
-            ) : detectionBoxes.length > 0 && !isScanning ? (
-              <div className="space-y-2">
-                <div className="rounded-lg border border-slate-200 overflow-hidden">
-                  <DetectionOverlay
-                    src={resultImageUrl || previewUrl}
-                    alt={isVideoFile ? "Video key frame with AI detections" : "Hazard snapshot with AI detections"}
-                    boxes={detectionBoxes}
-                    maxHeightClass="max-h-80 sm:max-h-96"
-                  />
-                </div>
-                <div className="flex items-center justify-between bg-slate-50 border border-slate-200 px-3 py-1.5 rounded text-xs">
-                  <div className="flex items-center gap-1.5 truncate text-slate-700">
-                    <FileImage className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                    <span className="truncate font-mono text-[11px]">
-                      {selectedFile?.name || "hazard_snapshot.jpg"}
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="text-blue-600 hover:text-blue-800 text-[11px] font-semibold underline shrink-0 ml-2"
-                  >
-                    Change
+                <div className="mt-3.5 md:mt-5 flex flex-col sm:flex-row justify-center gap-3">
+                  <button type="button" onClick={() => fileInputRef.current?.click()} className={primaryClass}>
+                    <Paperclip className="w-5 h-5" />
+                    <span className="md:hidden">Choose from Gallery</span>
+                    <span className="hidden md:inline">Browse Local Files</span>
                   </button>
+                  <CameraCapture onCapture={(photo) => handleFilesSelected([photo])} className={secondaryClass}>
+                    <Camera className="w-5 h-5" />
+                    Take Photo with Camera
+                  </CameraCapture>
                 </div>
+                <ul aria-label="Hazards the AI can find" className="mt-6 hidden md:flex flex-wrap justify-center gap-2">
+                  {HAZARD_TYPES.map((h) => (
+                    <li key={h} className="px-3 py-1 rounded-full bg-white border border-slate-300 text-xs md:text-[13px] text-slate-700">
+                      {h}
+                    </li>
+                  ))}
+                </ul>
               </div>
+            ) : analyzedCase && resultImageUrl && !isScanning ? (
+              <DetectionOverlay
+                src={resultImageUrl}
+                alt={isVideoFile ? "Video key frame with AI detections" : "Hazard photo with AI detections"}
+                boxes={detectionBoxes}
+                maxHeightClass="max-h-[30rem]"
+              />
             ) : (
-              <div className="relative rounded-lg overflow-hidden border border-slate-200 bg-slate-900 group">
-                {isVideoFile && !keyFrameUrl ? (
-                  <video
-                    src={previewUrl}
-                    controls={!isScanning}
-                    muted
-                    playsInline
-                    preload="metadata"
-                    className="w-full h-64 sm:h-72 object-contain bg-black"
-                  />
-                ) : (
-                  <img
-                    src={(isVideoFile ? keyFrameUrl : null) || previewUrl}
-                    alt={isVideoFile ? "Video key frame" : "Hazard Snapshot Preview"}
-                    className="w-full h-64 sm:h-72 object-cover"
-                  />
-                )}
-
-                {/* Animated Laser Scanning Beam when actively analyzing */}
-                {isScanning && (
-                  <div className="absolute inset-0 bg-blue-500/10 pointer-events-none flex flex-col justify-start">
-                    <div className="w-full h-1 bg-gradient-to-r from-transparent via-blue-400 to-transparent shadow-[0_0_15px_#3b82f6] animate-bounce" />
-                    <div className="m-auto bg-slate-950/85 backdrop-blur-md px-4 py-2 rounded-lg border border-blue-400/50 text-blue-200 text-xs font-mono flex items-center gap-2">
-                      <RefreshCw className="w-4 h-4 animate-spin text-blue-400" />
-                      <span>AI Vision Detection Active...</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Media Meta Pill (top for videos so it does not cover the player controls) */}
-                <div className={`absolute ${isVideoFile && !keyFrameUrl ? "top-2" : "bottom-2"} left-2 right-2 flex items-center justify-between bg-slate-950/70 backdrop-blur-xs px-3 py-1.5 rounded text-white text-xs`}>
-                  <div className="flex items-center gap-1.5 truncate">
-                    <FileImage className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                    <span className="truncate font-mono text-[11px]">
-                      {selectedFile?.name || "hazard_snapshot.jpg"}
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="text-blue-300 hover:text-white text-[11px] font-semibold underline shrink-0 ml-2"
-                  >
-                    Change
-                  </button>
+              <div className="rounded-lg overflow-hidden bg-slate-900 flex justify-center">
+                <div className={`relative overflow-hidden ${isVideoFile ? "w-full" : "max-w-full"}`}>
+                  {isVideoFile ? (
+                    <video
+                      src={previewUrl}
+                      controls={!isScanning}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      className="block w-full h-[clamp(9rem,calc(100svh-25rem),16rem)] md:h-96 object-contain bg-black"
+                    />
+                  ) : (
+                    <img src={previewUrl} alt="Photo to scan" className="block max-w-full w-auto h-auto max-h-[clamp(9rem,calc(100svh-25rem),30rem)] md:max-h-[30rem]" />
+                  )}
+                  {isScanning && <ScanSweep />}
                 </div>
               </div>
             )}
 
+            {selectedFile && (
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-600 min-w-0">
+                <FileImage className="w-4 h-4 shrink-0" />
+                <span className="truncate">{selectedFile.name}</span>
+              </p>
+            )}
+
             {isScanning && videoProgress && (
-              <div className="mt-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 space-y-2 text-[11px] text-slate-700">
+              <div className="mt-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 space-y-2 text-xs text-slate-700">
                 {(() => {
                   const done = videoProgress.done || 0;
                   const planned = videoProgress.planned || 0;
@@ -808,7 +742,7 @@ export default function MediaOnlyUpload() {
                               maxHeightClass="max-h-24"
                             />
                           ) : null}
-                          <figcaption className="px-1 py-0.5 text-[10px] leading-tight">
+                          <figcaption className="px-1 py-0.5 text-xs leading-tight">
                             {s.intents.map(prettyIntent).join(", ")} · {formatClock(s.t)}
                           </figcaption>
                         </figure>
@@ -822,7 +756,7 @@ export default function MediaOnlyUpload() {
             )}
 
             {videoAnalysis && !isScanning && (
-              <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 space-y-1">
+              <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 space-y-1">
                 <div className="flex items-center gap-1.5 font-semibold text-slate-700">
                   <Info className="w-3.5 h-3.5 shrink-0 text-blue-600" />
                   <span>{videoSummaryText}</span>
@@ -856,7 +790,7 @@ export default function MediaOnlyUpload() {
 
             {videoAnalysis?.events && videoAnalysis.events.length > 0 && !isScanning && (
               <div className="mt-2 rounded-md border border-slate-200 bg-white px-3 py-2 space-y-2">
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   <span className="font-semibold text-slate-700">Hazard sightings in this video:</span>
                   {Object.entries(videoAnalysis.event_counts || {})
                     .sort((a, b) => b[1] - a[1])
@@ -866,7 +800,7 @@ export default function MediaOnlyUpload() {
                       </span>
                     ))}
                 </div>
-                <p className="text-[10px] text-slate-500">
+                <p className="text-xs text-slate-500">
                   One sighting = consecutive frames showing the hazard. The same pothole can be counted twice if it
                   is lost for more than about a second.
                 </p>
@@ -887,9 +821,9 @@ export default function MediaOnlyUpload() {
                               maxHeightClass="max-h-32"
                             />
                           ) : (
-                            <div className="h-20 flex items-center justify-center text-[10px] text-slate-400">no image</div>
+                            <div className="h-20 flex items-center justify-center text-xs text-slate-400">no image</div>
                           )}
-                          <figcaption className="px-1.5 py-1 text-[10px] leading-tight text-slate-700">
+                          <figcaption className="px-1.5 py-1 text-xs leading-tight text-slate-700">
                             <span className="font-semibold">{label}</span> · {formatClock(ev.frame_s)}
                             <span className="text-slate-500">
                               {" "}({ev.frames} frame{ev.frames === 1 ? "" : "s"}
@@ -915,7 +849,7 @@ export default function MediaOnlyUpload() {
             )}
 
             {showSceneLevelNote && (
-              <p className="mt-2 flex items-start gap-1.5 text-[11px] text-slate-500">
+              <p className="mt-2 flex items-start gap-1.5 text-xs text-slate-500">
                 <Info className="w-3.5 h-3.5 mt-px shrink-0 text-slate-400" />
                 <span>
                   This result is a whole-scene classification: the model judged the entire photo, so there is no
@@ -924,203 +858,49 @@ export default function MediaOnlyUpload() {
               </p>
             )}
 
-            {!isScanning && batchFiles.length < 10 && (
-              <CameraCapture
-                onCapture={(photo) => handleFilesSelected([photo])}
-                className="mt-3 w-full py-3 md:py-2.5 rounded-md border border-blue-200 bg-blue-50/70 hover:bg-blue-100/70 text-blue-700 text-sm md:text-xs font-semibold flex items-center justify-center gap-2 transition"
-              >
-                <Camera className="w-4 h-4" />
-                <span>
-                  {batchFiles.length > 0 ? "Add Photo from Camera" : previewUrl ? "Take a Different Photo" : "Take Photo with Camera"}
-                </span>
-              </CameraCapture>
+            {hasMedia && !isScanning && !hasResult && batchFiles.length < 10 && (
+              <div className="mt-2.5 md:mt-4 grid grid-cols-2 gap-3">
+                <button type="button" onClick={() => fileInputRef.current?.click()} className={`${secondaryClass} px-2!`}>
+                  <Paperclip className="w-4 h-4 shrink-0" />
+                  {isVideoFile ? "Change file" : "Add images"}
+                </button>
+                <CameraCapture onCapture={(photo) => handleFilesSelected([photo])} className={`${secondaryClass} px-2!`}>
+                  <Camera className="w-4 h-4 shrink-0" />
+                  Take photo
+                </CameraCapture>
+              </div>
             )}
 
             {errorMessage && (
-              <div className="mt-3 p-3 rounded-md bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <div role="alert" className="mt-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
                 <span>{errorMessage}</span>
               </div>
             )}
-          </div>
+          </section>
 
-          {/* Location & Routing Assists */}
-          <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-5 shadow-2xs">
-            <h2 className="text-sm font-bold text-slate-900 pb-3 border-b border-slate-100 mb-4 flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-blue-600" />
-              <span className="md:hidden">Location (Optional)</span>
-              <span className="hidden md:inline">Location Context (Optional Geo-Assistance)</span>
-            </h2>
-
-            <div className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Pune Municipal Ward Jurisdiction
-                </label>
-                <select
-                  value={selectedWard}
-                  onChange={(e) => setSelectedWard(e.target.value)}
-                  className="w-full px-3 py-2 text-base md:text-xs rounded border border-slate-300 bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                >
-                  {PUNE_PMC_WARDS.map((w) => (
-                    <option key={w} value={w}>
-                      {w}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Latitude
-                  </label>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    value={latitude}
-                    onChange={(e) => setLatitude(parseFloat(e.target.value) || 0)}
-                    className="w-full px-3 py-2 text-base md:text-xs rounded border border-slate-300 font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Longitude
-                  </label>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    value={longitude}
-                    onChange={(e) => setLongitude(parseFloat(e.target.value) || 0)}
-                    className="w-full px-3 py-2 text-base md:text-xs rounded border border-slate-300 font-mono"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleDetectGPS}
-                className="w-full text-sm md:text-xs font-medium text-blue-700 bg-blue-50/70 hover:bg-blue-100/70 border border-blue-200 py-2.5 md:py-1.5 rounded transition flex items-center justify-center gap-1.5"
-              >
-                <MapPin className="w-3.5 h-3.5" />
-                <span className="md:hidden">Use My Location</span>
-                <span className="hidden md:inline">Acquire Live GPS Coordinates</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Trigger Button */}
-          <button
-            onClick={batchFiles.length > 0 ? handleAnalyzeBatch : handleAnalyzeAndSubmit}
-            disabled={(!selectedFile && batchFiles.length === 0) || isScanning}
-            style={{ backgroundColor: (selectedFile || batchFiles.length > 0) && !isScanning ? "#172E5D" : undefined }}
-            className={`sticky bottom-3 z-20 md:static md:z-auto w-full py-3 px-4 rounded-lg text-white font-semibold text-sm transition shadow-lg md:shadow-sm flex items-center justify-center gap-2 cursor-pointer ${
-              (!selectedFile && batchFiles.length === 0) || isScanning
-                ? "bg-slate-300 cursor-not-allowed text-slate-500 shadow-none"
-                : "hover:opacity-95"
-            }`}
-          >
-            {isScanning ? (
-              <>
-                <RefreshCw className="w-4 h-4 animate-spin text-white" />
-                <span>
-                  {batchFiles.length > 0
-                    ? `Scanning ${batchFiles.length} Images For Alerts...`
-                    : "Running Multi-Agent Vision Triage..."}
-                </span>
-              </>
-            ) : batchFiles.length > 0 ? (
-              <>
-                <Sparkles className="w-4 h-4 text-amber-300" />
-                <span>Analyze Alerts ({batchFiles.length} Images)</span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-4 h-4 text-amber-300" />
-                <span className="md:hidden">Scan &amp; Register Complaint</span>
-                <span className="hidden md:inline">Trigger AI Vision &amp; Register Grievance</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        {/* Right Column: AI Live Analysis & Inspection Dossier */}
-        <div ref={resultRef} className="lg:col-span-6 space-y-4 md:space-y-5 scroll-mt-3">
-          {/* Live Scanning Progress Box (Shown during scan) */}
-          {isScanning && (
-            <div className="bg-slate-900 border border-slate-800 rounded-lg p-4 md:p-5 text-white shadow-md">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
-                <span className="text-xs font-mono text-blue-400 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
-                  PIPELINE TELEMETRY
-                </span>
-                <span className="text-xs font-mono text-slate-400">Step {scanStep} of 4</span>
-              </div>
-
-              <div className="space-y-3 font-mono text-xs">
-                <div className={`p-2 rounded flex items-center gap-2 ${scanStep >= 1 ? "bg-slate-800 text-blue-300" : "text-slate-600"}`}>
-                  {scanStep > 1 ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>[01/04] Dispatching multipart file to /api/v1/cases/media-only</span>
-                </div>
-                <div className={`p-2 rounded flex items-center gap-2 ${scanStep >= 2 ? "bg-slate-800 text-blue-300" : "text-slate-600"}`}>
-                  {scanStep > 2 ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : scanStep === 2 ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Clock className="w-3.5 h-3.5" />}
-                  <span>[02/04] Spatial Hazard &amp; Visual Feature Extraction</span>
-                </div>
-                <div className={`p-2 rounded flex items-center gap-2 ${scanStep >= 3 ? "bg-slate-800 text-blue-300" : "text-slate-600"}`}>
-                  {scanStep > 3 ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : scanStep === 3 ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Clock className="w-3.5 h-3.5" />}
-                  <span>[03/04] Multi-Agent Classification &amp; Severity Scoring</span>
-                </div>
-                <div className={`p-2 rounded flex items-center gap-2 ${scanStep >= 4 ? "bg-slate-800 text-blue-300" : "text-slate-600"}`}>
-                  {scanStep >= 4 ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Clock className="w-3.5 h-3.5" />}
-                  <span>[04/04] Geo-Deduplication &amp; Municipal Ledger Commit</span>
-                </div>
-              </div>
-
-              <div className="mt-4 pt-3 border-t border-slate-800 text-[11px] text-slate-400 font-mono">
-                &gt; {scanTelemetry}
-              </div>
-            </div>
-          )}
-
-          {/* Batch Alert Analysis Results (Up to 10 Images) */}
           {batchResult ? (
-            <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-5 shadow-sm space-y-4">
-              <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Batch Alert Analysis Summary
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Evaluated {batchResult.total_images} image(s) through Civic Vision AI.
-                  </p>
-                </div>
-                <button
-                  onClick={handleClear}
-                  className="text-xs text-slate-600 hover:text-slate-900 font-medium border border-slate-200 px-2.5 py-1 rounded"
-                >
-                  Clear Batch
-                </button>
-              </div>
-
+            <section ref={resultRef} className={`${cardClass} order-2 scroll-mt-36 xl:scroll-mt-24 space-y-4`}>
+              <h2 className="text-base font-semibold text-slate-900">Results for {batchResult.total_images} images</h2>
               <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 text-center">
                 <div className="p-2.5 rounded bg-slate-50 border border-slate-200">
-                  <span className="text-[10px] text-slate-500 uppercase block">Scanned</span>
+                  <span className="text-xs text-slate-500 block">Scanned</span>
                   <span className="text-base font-bold text-slate-900">{batchResult.total_images}</span>
                 </div>
                 <div className="p-2.5 rounded bg-amber-50 border border-amber-200">
-                  <span className="text-[10px] text-amber-700 uppercase block">Alerts</span>
+                  <span className="text-xs text-amber-700 block">Alerts</span>
                   <span className="text-base font-bold text-amber-800">{batchResult.alerts_detected}</span>
                 </div>
                 <div className="p-2.5 rounded bg-rose-50 border border-rose-200">
-                  <span className="text-[10px] text-rose-700 uppercase block">Emergency</span>
+                  <span className="text-xs text-rose-700 block">Emergency</span>
                   <span className="text-base font-bold text-rose-800">{batchResult.emergency_count}</span>
                 </div>
                 <div className="p-2.5 rounded bg-blue-50 border border-blue-200">
-                  <span className="text-[10px] text-blue-700 uppercase block">Review</span>
+                  <span className="text-xs text-blue-700 block">Review</span>
                   <span className="text-base font-bold text-blue-800">{batchResult.review_count ?? 0}</span>
                 </div>
                 <div className="p-2.5 rounded bg-emerald-50 border border-emerald-200">
-                  <span className="text-[10px] text-emerald-700 uppercase block">Safe</span>
+                  <span className="text-xs text-emerald-700 block">Safe</span>
                   <span className="text-base font-bold text-emerald-800">{batchResult.safe_count}</span>
                 </div>
               </div>
@@ -1163,7 +943,7 @@ export default function MediaOnlyUpload() {
                           {item.index + 1}. {item.alert_title}
                         </span>
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
+                          className={`text-xs font-bold px-2 py-0.5 rounded shrink-0 ${
                             item.is_emergency
                               ? "bg-rose-600 text-white"
                               : item.review_status === "needs_manual_review"
@@ -1183,27 +963,30 @@ export default function MediaOnlyUpload() {
                         </span>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
                         <span className="font-mono text-slate-500 truncate max-w-[160px]">{item.filename}</span>
                         <span>
-                          Dept: <strong className="text-slate-800">{item.department}</strong>
+                          Department: <strong className="text-slate-800">{item.department}</strong>
                         </span>
                         <span>
                           Severity: <strong className="font-mono">{item.severity}/10</strong>
                         </span>
-                        <span>
-                          Conf: <strong className="font-mono">{(item.confidence * 100).toFixed(1)}%</strong>
-                        </span>
+                        {item.has_hazard && (
+                            <span>
+                              {areaOrConfidence(normalizeBoxes(item.bounding_boxes), item.confidence).label}:{" "}
+                              <strong>{areaOrConfidence(normalizeBoxes(item.bounding_boxes), item.confidence).value}</strong>
+                            </span>
+                          )}
                       </div>
 
-                      <p className="text-[11px] text-slate-600 line-clamp-2">{item.description}</p>
+                      <p className="text-xs text-slate-600 line-clamp-2">{item.description}</p>
 
                       <div className="flex items-center justify-between pt-1">
                         <div className="flex flex-wrap gap-1">
                           {item.tags.slice(0, 3).map((tag, ti) => (
                             <span
                               key={ti}
-                              className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-white border border-slate-200 text-slate-600"
+                              className="px-1.5 py-0.5 rounded text-xs font-mono bg-white border border-slate-200 text-slate-600"
                             >
                               {tag}
                             </span>
@@ -1212,7 +995,7 @@ export default function MediaOnlyUpload() {
 
                         {item.has_hazard && (
                           filedBatchCases[item.index] ? (
-                            <span className="text-[11px] font-mono font-semibold text-emerald-700">
+                            <span className="text-xs font-mono font-semibold text-emerald-700">
                               Filed: {filedBatchCases[item.index]}
                             </span>
                           ) : (
@@ -1220,7 +1003,7 @@ export default function MediaOnlyUpload() {
                               type="button"
                               onClick={() => handleRegisterBatchItem(item.index)}
                               disabled={filingBatchIndex === item.index}
-                              className="text-[11px] font-semibold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded transition shrink-0"
+                              className="text-xs font-semibold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded transition shrink-0"
                             >
                               {filingBatchIndex === item.index ? "Filing..." : "Register Case"}
                             </button>
@@ -1231,199 +1014,192 @@ export default function MediaOnlyUpload() {
                   </div>
                 ))}
               </div>
-            </div>
-          ) : analyzedCase ? (
-            <div className="bg-white border border-slate-200 rounded-lg p-4 sm:p-6 shadow-sm space-y-4 md:space-y-5 animate-fadeIn">
-              {/* Success Alert Header */}
-              <div className="flex items-start justify-between pb-4 border-b border-slate-100">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-full bg-emerald-100 border border-emerald-300 flex items-center justify-center text-emerald-700">
-                    <CheckCircle2 className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-slate-500">
-                        {analyzedCase.id}
-                      </span>
-                      <StatusBadge status={analyzedCase.status} />
-                      <PriorityBadge priority={analyzedCase.priority} />
-                    </div>
-                    <h3 className="text-base font-bold text-slate-900 mt-0.5">
-                      {analyzedCase.title}
-                    </h3>
-                  </div>
-                </div>
-
-              </div>
-
-              {/* Severity Gauge */}
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
-                <div className="flex flex-wrap items-center justify-between gap-1 text-xs mb-2">
-                  <span className="font-semibold text-slate-700 flex items-center gap-1.5">
-                    <Flame className="w-4 h-4 text-rose-500" />
-                    AI Hazard Severity Assessment
-                  </span>
-                  <span className="font-mono font-bold text-slate-900 text-sm">
-                    {`${aiSeverity} / 10 (${
-                      aiSeverity >= 9 ? "Critical Incident" : aiSeverity >= 7 ? "High Priority" : aiSeverity >= 4 ? "Standard Priority" : "Low Risk"
-                    })`}
-                  </span>
-                </div>
-                <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
-                  <div
-                    style={{ width: `${Math.max(5, aiSeverity * 10)}%` }}
-                    className={`h-full transition-all duration-500 ${
-                      aiSeverity >= 9 ? "bg-rose-600" : aiSeverity >= 7 ? "bg-amber-500" : aiSeverity >= 4 ? "bg-blue-600" : "bg-emerald-500"
-                    }`}
-                  />
-                </div>
-                <div className="hidden sm:flex justify-between text-[10px] text-slate-400 mt-1 font-mono">
-                  <span>Low Risk (1-3)</span>
-                  <span>Moderate (4-6)</span>
-                  <span>High (7-8)</span>
-                  <span>Emergency P0 (9-10)</span>
-                </div>
-              </div>
-
-              {/* Classification Grid */}
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="p-3 bg-slate-50 border border-slate-100 rounded-md">
-                  <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
-                    Assigned Department
-                  </span>
-                  <span className="font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-blue-600" />
-                    {isSafeResult
-                      ? "Not Assigned"
-                      : analyzedCase.title.startsWith(`MULTI-HAZARD CIVIC ALERT: ${analyzedCase.department} & `)
-                      ? analyzedCase.title.replace("MULTI-HAZARD CIVIC ALERT: ", "") // the title lists every department involved
-                      : analyzedCase.department}
-                  </span>
-                </div>
-
-                <div className="p-3 bg-slate-50 border border-slate-100 rounded-md">
-                  <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
-                    SLA Dispatch Window
-                  </span>
-                  <span className="font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-slate-600" />
-                    {isSafeResult
-                      ? "No dispatch needed"
-                      : analyzedCase.priority === "Emergency"
-                      ? "< 24 Hours SLA"
-                      : "< 72 Hours SLA"}
-                  </span>
-                </div>
-
-                <div className="p-3 bg-slate-50 border border-slate-100 rounded-md">
-                  <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
-                    Ward Jurisdiction
-                  </span>
-                  <span className="font-bold text-slate-900 mt-0.5 truncate block">
-                    {analyzedCase.location.ward}
-                  </span>
-                </div>
-
-                <div className="p-3 bg-slate-50 border border-slate-100 rounded-md">
-                  <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
-                    Model Confidence
-                  </span>
-                  <span className="font-bold text-emerald-700 mt-0.5 block font-mono">
-                    {analyzedCase.aiAnalysis?.confidence
-                      ? `${(analyzedCase.aiAnalysis.confidence * 100).toFixed(1)}% Confident`
-                      : "95.4% Confident"}
-                  </span>
-                </div>
-              </div>
-
-              {/* Auto-Generated Description */}
-              <div className="p-3.5 bg-blue-50/50 border border-blue-100 rounded-md">
-                <span className="text-[10px] font-semibold text-blue-800 uppercase tracking-wider block mb-1">
-                  Autonomous Triage Narrative:
-                </span>
-                <p className="text-xs text-slate-700 leading-relaxed">
-                  {analyzedCase.description}
-                </p>
-              </div>
-
-              {/* Detected Tags */}
+            </section>
+          ) : analyzedCase && !isScanning ? (
+            <section ref={resultRef} className={`${cardClass} order-2 scroll-mt-36 xl:scroll-mt-24 space-y-4 animate-fadeIn`}>
               <div>
-                <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1.5">
-                  Detected Computer Vision Labels:
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {(analyzedCase.aiAnalysis?.detectedHazards || ["#civic_hazard"]).map((tag, i) => (
-                    <span
-                      key={i}
-                      className="px-2 py-0.5 rounded text-[11px] font-mono bg-slate-100 border border-slate-200 text-slate-700"
-                    >
-                      {tag}
-                    </span>
-                  ))}
+                <p
+                  className={`text-sm font-semibold flex items-center gap-1.5 ${
+                    isSafeResult ? "text-slate-700" : isDuplicate ? "text-amber-800" : "text-emerald-700"
+                  }`}
+                >
+                  {isDuplicate && !isSafeResult ? <Copy className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
+                  {isSafeResult ? "No hazard found" : isDuplicate ? "Already reported nearby" : "Complaint registered"}
+                </p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-semibold text-slate-900 break-words mr-1">{analyzedCase.title}</h2>
+                  {!isSafeResult && (
+                    <>
+                      {!isDuplicate && <StatusBadge status={analyzedCase.status} />}
+                      <PriorityBadge priority={analyzedCase.priority} />
+                    </>
+                  )}
                 </div>
               </div>
 
-              {/* Quick Actions */}
-              <div className="pt-2 flex flex-col sm:flex-row sm:flex-wrap items-center sm:items-start gap-2">
-                <button
-                  onClick={() => setSelectedCase(analyzedCase)}
-                  className="w-full sm:w-auto flex-1 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-xs"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Open Full Operational Dossier</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setSelectedCase(analyzedCase);
-                    setActiveView("map");
-                    router.push("/");
-                  }}
-                  className="w-full sm:w-auto py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-md text-xs font-semibold transition flex items-center justify-center gap-1.5 border border-slate-300"
-                >
-                  <MapPin className="w-3.5 h-3.5 text-slate-600" />
-                  <span>Locate on GIS Map</span>
-                </button>
-                <div className="w-full sm:w-auto">
-                  <BlockchainVerify key={analyzedCase.id} caseId={analyzedCase.id} skipConfirm large />
+              {!isSafeResult && (
+                <div>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-slate-600">Severity</span>
+                    <span className="font-semibold text-slate-900">{aiSeverity} / 10</span>
+                  </div>
+                  <div className="mt-1.5 h-2 bg-slate-200 rounded-full overflow-hidden">
+                    <div
+                      style={{ width: `${aiSeverity * 10}%` }}
+                      className={`h-full rounded-full ${
+                        aiSeverity >= 9 ? "bg-rose-600" : aiSeverity >= 7 ? "bg-amber-500" : aiSeverity >= 4 ? "bg-blue-600" : "bg-slate-500"
+                      }`}
+                    />
+                  </div>
                 </div>
-                <button
-                  onClick={handleClear}
-                  className="w-full sm:w-auto py-2 px-3 text-slate-600 hover:text-slate-900 text-xs font-medium transition"
-                >
-                  Scan Another
-                </button>
-              </div>
-            </div>
-          ) : (
-            /* Standby Card when no scan is active */
-            <div className="bg-white border border-slate-200 rounded-lg p-6 text-center hidden md:flex flex-col items-center justify-center min-h-[380px] shadow-2xs">
-              <div className="w-16 h-16 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 mb-4">
-                <ScanLine className="w-8 h-8" />
-              </div>
-              <h3 className="text-sm font-bold text-slate-800">
-                Awaiting Media Snapshot
-              </h3>
-              <p className="text-xs text-slate-500 mt-1 max-w-sm">
-                Upload a civic hazard photo on the left or choose a demo sample below to trigger real-time AI computer vision analysis.
-              </p>
-              <div className="mt-5 grid grid-cols-3 gap-3 w-full max-w-xs text-left">
-                <div className="p-2.5 rounded bg-slate-50 border border-slate-100">
-                  <span className="text-[10px] text-slate-400 block font-mono">01. INGEST</span>
-                  <span className="text-[11px] font-semibold text-slate-700">Photo / Video</span>
-                </div>
-                <div className="p-2.5 rounded bg-slate-50 border border-slate-100">
-                  <span className="text-[10px] text-slate-400 block font-mono">02. DETECT</span>
-                  <span className="text-[11px] font-semibold text-slate-700">Civic Vision AI</span>
-                </div>
-                <div className="p-2.5 rounded bg-slate-50 border border-slate-100">
-                  <span className="text-[10px] text-slate-400 block font-mono">03. ROUTE</span>
-                  <span className="text-[11px] font-semibold text-slate-700">Auto SLA</span>
-                </div>
-              </div>
-            </div>
-          )}
+              )}
 
-          <DemoGallery selected={usedPreset} disabled={isScanning} onSelect={handleSelectDemo} />
+              <dl className="grid sm:grid-cols-2 gap-3">
+                <Fact label="Department">
+                  {isSafeResult
+                    ? "Not assigned"
+                    : analyzedCase.title.startsWith(`MULTI-HAZARD CIVIC ALERT: ${analyzedCase.department} & `)
+                    ? analyzedCase.title.replace("MULTI-HAZARD CIVIC ALERT: ", "") // the title lists every department involved
+                    : analyzedCase.department}
+                </Fact>
+                {!isSafeResult && (
+                  <Fact label={measure.label === "Area covered" ? `Area covered in the ${isVideoFile ? "frame shown" : "photo"}` : measure.label}>
+                    {measure.value}
+                  </Fact>
+                )}
+                <Fact label="Ward">{rawAiResponse?.ward || "Not available"}</Fact>
+                <Fact label="Case number">
+                  <span title={analyzedCase.id}>#{analyzedCase.id.slice(0, 8).toUpperCase()}</span>
+                </Fact>
+              </dl>
+
+              {analyzedCase.description && (
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">What the AI saw</h3>
+                  <p className="mt-1 text-sm text-slate-700 leading-relaxed break-words">{analyzedCase.description}</p>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-start gap-3">
+                <button type="button" onClick={() => setSelectedCase(analyzedCase)} className={secondaryClass}>
+                  <ExternalLink className="w-4 h-4" />
+                  View full details
+                </button>
+                <BlockchainVerify key={analyzedCase.id} caseId={analyzedCase.id} skipConfirm large />
+              </div>
+            </section>
+          ) : null}
+
+          <div className="order-4">
+            <DemoGallery selected={usedPreset} disabled={isScanning} onSelect={handleSelectDemo} />
+          </div>
+
+          {/* Phones: the scan button sits right under the upload card; "Scan another photo" stays at the end */}
+          <div className={`${hasResult ? "order-5" : "order-1 md:order-5"} flex justify-center ${hasMedia ? "sticky bottom-3 z-20" : ""}`}>
+            {hasResult ? (
+              <button type="button" onClick={handleClear} className={`${primaryClass} w-full md:w-auto md:px-8 min-h-12 shadow-md`}>
+                <ImagePlus className="w-5 h-5" />
+                Scan another photo
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={isBatch ? handleAnalyzeBatch : handleAnalyzeAndSubmit}
+                disabled={!hasMedia || isScanning}
+                className={`${primaryClass} w-full md:w-auto md:px-8 min-h-12 disabled:opacity-100 disabled:bg-slate-300 disabled:text-slate-700`}
+              >
+                {isScanning ? <RefreshCw className="w-5 h-5 animate-spin" /> : <ScanLine className="w-5 h-5" />}
+                {isScanning
+                  ? isBatch
+                    ? `Scanning ${batchFiles.length} images...`
+                    : "Scanning..."
+                  : isBatch
+                  ? `Scan ${batchFiles.length} images & register`
+                  : "Trigger AI Vision & Register Grievance"}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Location */}
+        <section className={`${cardClass} order-3 lg:col-start-2 lg:row-start-2 xl:col-start-1 xl:row-start-1`}>
+          <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+            <MapPin className="w-5 h-5 shrink-0 text-blue-600" />
+            <span>
+              Location <span className="font-normal text-slate-600">(optional)</span>
+            </span>
+          </h2>
+          <fieldset disabled={isScanning} className="mt-4 space-y-4">
+            <label className="block text-sm font-medium text-slate-800">
+              Ward
+              <select value={selectedWard} onChange={(e) => setSelectedWard(e.target.value)} className={fieldClass}>
+                {PUNE_PMC_WARDS.map((w) => (
+                  <option key={w} value={w}>
+                    {w}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              {(
+                [
+                  ["Latitude", latitude, setLatitude],
+                  ["Longitude", longitude, setLongitude],
+                ] as const
+              ).map(([name, value, setValue]) => (
+                <label key={name} className="block min-w-0 text-sm font-medium text-slate-800">
+                  {name}
+                  <input
+                    type="number"
+                    step="any"
+                    value={value}
+                    onChange={(e) => setValue(parseFloat(e.target.value) || 0)}
+                    className={fieldClass}
+                  />
+                </label>
+              ))}
+            </div>
+            <button type="button" onClick={handleDetectGPS} className={`${secondaryClass} w-full px-3!`}>
+              <Navigation className="w-4 h-4" />
+              Use Live GPS Location
+            </button>
+          </fieldset>
+        </section>
+
+        {/* Live state of the scan. Phones see it only while there is something to follow. */}
+        <div className={`order-2 lg:col-start-2 lg:row-start-1 xl:col-start-3 ${isScanning ? "" : "hidden lg:block"}`}>
+          <MediaSnapshot
+            media={
+              isBatch
+                ? { text: `${batchFiles.length} images added`, state: "done" }
+                : selectedFile
+                ? { text: isVideoFile ? "Video added" : "Photo added", state: "done" }
+                : { text: "Waiting for a file", state: "waiting" }
+            }
+            vision={
+              hasResult || batchResult
+                ? { text: "Scan finished", state: "done" }
+                : !isScanning
+                ? { text: "Not started", state: "waiting" }
+                : framesPlanned > 0
+                ? {
+                    text: `${framesDone} of ${framesPlanned} frames checked`,
+                    state: "running",
+                    percent: Math.min(100, Math.round((framesDone / framesPlanned) * 100)),
+                  }
+                : { text: isVideoFile ? "Sending the video" : "Checking for hazards", state: "running" }
+            }
+            routing={
+              batchResult
+                ? {
+                    text: `${filedCount} of ${batchResult.alerts_detected} hazards registered`,
+                    state: isScanning ? "running" : "done",
+                  }
+                : hasResult && analyzedCase
+                ? { text: isSafeResult ? "None needed" : analyzedCase.department, state: "done" }
+                : { text: isScanning ? "Chosen after the scan" : "Not assigned yet", state: "waiting" }
+            }
+          />
         </div>
       </div>
     </div>

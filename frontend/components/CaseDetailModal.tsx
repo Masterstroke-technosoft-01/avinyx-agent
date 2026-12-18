@@ -27,6 +27,8 @@ import {
 import { useApp } from "../context/AppContext";
 import { CivicCase, CaseStatus, Department, formatDisplayDate } from "../types";
 import SLABadge, { PriorityBadge, StatusBadge } from "./SLABadge";
+import { normalizeBoxes } from "./DetectionOverlay";
+import { areaOrConfidence } from "../lib/coverage";
 
 export default function CaseDetailModal() {
   const {
@@ -68,6 +70,7 @@ export default function CaseDetailModal() {
   const [visionOverlayMode, setVisionOverlayMode] = useState<"all" | "flame" | "smoke" | "raw">("all");
 
   if (!selectedCase) return null;
+  const measure = areaOrConfidence(normalizeBoxes(selectedCase.boundingBoxes), selectedCase.aiConfidence);
 
   const role = currentUser?.role || "citizen";
   const isSuperAdmin = role === "super_admin";
@@ -243,9 +246,11 @@ export default function CaseDetailModal() {
                       <Cpu className="w-3.5 h-3.5 text-blue-600" />
                       AI Autonomous Triage &amp; Classification
                     </span>
-                    <span className="font-mono text-[11px] text-slate-600">
-                      {(selectedCase.aiAnalysis.confidence * 100).toFixed(0)}% Confidence
-                    </span>
+                    {measure.value !== "Not available" && (
+                      <span className="text-xs text-slate-600">
+                        {measure.label}: {measure.value}
+                      </span>
+                    )}
                   </div>
                   <p className="text-[11px] text-slate-600">
                     Category: <strong className="text-slate-900">{selectedCase.aiAnalysis.detectedCategory}</strong>

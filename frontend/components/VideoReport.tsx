@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef } from "react";
 import { Download, FileText, MapPin } from "lucide-react";
 import type { Map as LeafletMap } from "leaflet";
 import DetectionOverlay, { normalizeBoxes } from "./DetectionOverlay";
+import { areaOrConfidence } from "../lib/coverage";
 
 type Gps = { lat: number; lon: number; speed_kmh?: number | null };
 export type VideoReportEvent = {
@@ -18,6 +19,11 @@ export type VideoReportEvent = {
   boxes?: unknown[];
   gps?: Gps;
 };
+/** "About 12%", or "AI confidence 93%" when the area cannot be measured */
+function areaText(r: VideoReportEvent) {
+  const { label, value } = areaOrConfidence(normalizeBoxes(r.boxes), r.confidence);
+  return label === "Area covered" ? value : `${label} ${value}`;
+}
 export type VideoReportData = {
   frames_analyzed?: number;
   duration_s?: number | null;
@@ -98,10 +104,10 @@ export default function VideoReport({ data, videoName, uploadUrl, prettyIntent, 
   }, [hasGps, track, rows, formatClock]);
 
   const downloadCsv = () => {
-    const head = ["#", "hazard", "status", "time_in_video", "start_s", "end_s", "latitude", "longitude", "speed_kmh", "confidence", "frames"];
+    const head = ["#", "hazard", "status", "time_in_video", "start_s", "end_s", "latitude", "longitude", "speed_kmh", "area_covered_or_confidence", "frames"];
     const lines = rows.map((r, i) =>
       [i + 1, r.label, r.confirmed === false ? "needs review" : "confirmed", formatClock(r.frame_s), r.start_s, r.end_s,
-        r.gps?.lat ?? "", r.gps?.lon ?? "", r.gps?.speed_kmh ?? "", r.confidence ?? "", r.frames].join(",")
+        r.gps?.lat ?? "", r.gps?.lon ?? "", r.gps?.speed_kmh ?? "", `"${areaText(r)}"`, r.frames].join(",")
     );
     const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
     const a = document.createElement("a");
@@ -185,7 +191,7 @@ export default function VideoReport({ data, videoName, uploadUrl, prettyIntent, 
               <th className="py-1 pr-2">Time</th>
               <th className="py-1 pr-2">Location</th>
               <th className="py-1 pr-2">Status</th>
-              <th className="py-1 pr-2">Confidence</th>
+              <th className="py-1 pr-2">Area covered</th>
               <th className="py-1">Snapshot</th>
             </tr>
           </thead>
@@ -215,7 +221,7 @@ export default function VideoReport({ data, videoName, uploadUrl, prettyIntent, 
                     <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">Confirmed</span>
                   )}
                 </td>
-                <td className="py-1.5 pr-2">{r.confidence != null ? `${Math.round(r.confidence * 100)}%` : "-"}</td>
+                <td className="py-1.5 pr-2">{areaText(r)}</td>
                 <td className="py-1.5 w-40">
                   {r.image_url ? (
                     <DetectionOverlay src={uploadUrl(r.image_url)} alt={`${r.label} at ${formatClock(r.frame_s)}`}

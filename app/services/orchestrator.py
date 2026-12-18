@@ -316,6 +316,11 @@ class CivicHazardOrchestrator:
             m = get_siglip_garbage_model()
             if m is None or context.get("img") is None:
                 return hazards
+            if not any(h.agent_id == "sanitation_agent" for h in hazards):
+                from app.services.siglip_screening import can_skip
+                if can_skip("garbage", context["img"]):
+                    context["siglip_garbage_screened_out"] = True  # screener: SigLIP would not report garbage
+                    return hazards
             r = m(context["img"])[0]
             p = float(r.probs.data[next(i for i, n in r.names.items() if n == "garbage")])
         except Exception as ex:
@@ -378,6 +383,11 @@ class CivicHazardOrchestrator:
             m = get_siglip_burst_model()
             if m is None or context.get("img") is None:
                 return hazards
+            if not any(h.intent == "pipeline_burst_drainage" for h in hazards):
+                from app.services.siglip_screening import can_skip
+                if can_skip("burst", context["img"]):
+                    context["siglip_burst_screened_out"] = True  # screener: SigLIP would not report a burst
+                    return hazards
             r = m(context["img"])[0]
             p = float(r.probs.data[next(i for i, n in r.names.items() if n == "burst")])
         except Exception as ex:
